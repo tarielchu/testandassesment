@@ -7,7 +7,7 @@
    TYPE Noto Sans Georgian; headings, nav and buttons set in Mtavruli capitals like the site
    LAYOUT navy bar with role and nav; content up to 1240px; two columns from 900px, one below */
 :root{color-scheme:light dark;
---bg:light-dark(#eef1f6,#0d1530);--paper:light-dark(#ffffff,#18254a);--soft:light-dark(#f2f4f8,#1f2e58);
+--bg:light-dark(#eef5fc,#0d1530);--paper:light-dark(#ffffff,#18254a);--soft:light-dark(#f3f7fc,#1f2e58);
 --ink:light-dark(#18254a,#e8edf7);--mute:light-dark(#555f78,#a9b4cc);--line:light-dark(#d5dae4,#2c3c6a);
 --top:#141f3d;--pink:light-dark(#0469b8,#3d8fd6);--pinkt:light-dark(#0469b8,#7db6ea);
 --ok:light-dark(#0d8a45,#3fd283);--warn:light-dark(#b97900,#f5b740);--bad:light-dark(#d01f37,#ff5d70);
