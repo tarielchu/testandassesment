@@ -13,9 +13,15 @@ const shuffle=(a,r=Math.random)=>{a=a.slice();for(let i=a.length-1;i>0;i--){cons
 const hash=str=>{let h=7;for(const c of String(str))h=(h*31+c.charCodeAt(0))%2147483000;return h+1};
 const CODECH='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const genCode=()=>{const b=new Uint32Array(6);crypto.getRandomValues(b);let c='';for(let i=0;i<6;i++){c+=CODECH[b[i]%CODECH.length];if(i===2)c+='-'}return c};
-const tex=s=>String(s??'').split(/(\$[^$]+\$)/g).map(p=>/^\$[^$]+\$$/.test(p)&&window.katex?katex.renderToString(p.slice(1,-1),{throwOnError:false}):esc(p)).join('');
+/* rich text: question bodies and options may be HTML (formatting, colours, images); always sanitised before display */
+const isHTML=s=>/<\/?(p|br|b|i|u|s|strong|em|span|div|img|ul|ol|li|font|sub|sup|h[1-6]|table|tbody|thead|tr|td|th|blockquote|mark)\b/i.test(String(s??''));
+const decEnt=s=>{const t=document.createElement('textarea');t.innerHTML=s;return t.value};
+const clean=h=>window.DOMPurify?DOMPurify.sanitize(String(h??''),{FORBID_TAGS:['style','script','form','input','button','textarea','select','iframe','object','embed','link','meta'],FORBID_ATTR:['id','class','name'],ALLOWED_URI_REGEXP:/^(?:https?:|data:image\/(?:png|jpe?g|gif|webp);)/i}):esc(toText(h));
+const toText=h=>{if(!isHTML(h))return String(h??'');const d=new DOMParser().parseFromString(String(h),'text/html');d.querySelectorAll('img').forEach(i=>i.replaceWith(' [სურათი] '));d.querySelectorAll('p,br,li,div').forEach(e=>e.append(' '));return d.body.textContent.replace(/\s+/g,' ').trim()};
+const mathHTML=h=>h.split(/(<[^>]*>)/g).map(seg=>seg.startsWith('<')?seg:seg.replace(/\$([^$<]+)\$/g,(m,x)=>window.katex?katex.renderToString(decEnt(x),{throwOnError:false}):m)).join('');
+const tex=s=>{s=String(s??'');if(isHTML(s))return `<span class="rich">${mathHTML(clean(s))}</span>`;return s.split(/(\$[^$]+\$)/g).map(p=>/^\$[^$]+\$$/.test(p)&&window.katex?katex.renderToString(p.slice(1,-1),{throwOnError:false}):esc(p)).join('')};
 const blanks=t=>[...String(t).matchAll(/\[\[([^\]]+)\]\]/g)].map(m=>m[1].split('|').map(x=>x.trim()));
-const plain=t=>String(t).replace(/\[\[[^\]]*\]\]/g,'_____');
+const plain=t=>toText(t).replace(/\[\[[^\]]*\]\]/g,'_____');
 const isEmpty=a=>a==null||a===''||(Array.isArray(a)&&!a.length);
 const localISO=d=>{const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`};
 const store={get:(k,d=null)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(_){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}},del:k=>{try{localStorage.removeItem(k)}catch(_){}}};
@@ -37,8 +43,8 @@ async function rpc(fn,args){const {data,error}=await sb.rpc(fn,args);if(error)th
 async function q(p){const {data,error}=await p;if(error)throw error;return data}
 
 /* ================= dictionaries ================= */
-const TYPES={single:'ერთი სწორი პასუხი',multi:'რამდენიმე სწორი პასუხი',tf:'სწორია / მცდარია',match:'შესაბამისობა',order:'თანმიმდევრობა',cloze:'გამოტოვებული სიტყვა',numeric:'რიცხვითი პასუხი',hotspot:'წერტილის მონიშვნა',short:'მოკლე პასუხი',essay:'ესე',file:'ფაილის ატვირთვა',code:'კოდის დაწერა'};
-const MANUAL=new Set(['short','essay','file','code']);
+const TYPES={info:'ინსტრუქცია / საერთო ტექსტი',single:'ერთი სწორი პასუხი',multi:'რამდენიმე სწორი პასუხი',tf:'სწორია / მცდარია',match:'შესაბამისობა',order:'თანმიმდევრობა',cloze:'გამოტოვებული სიტყვა',numeric:'რიცხვითი პასუხი',hotspot:'წერტილის მონიშვნა',short:'მოკლე პასუხი',essay:'ესე',file:'ფაილის ატვირთვა',code:'კოდის დაწერა'};
+const MANUAL=new Set(['short','essay','file','code','info']);
 const MODES={exam:'საგამოცდო',practice:'სავარჯიშო',adaptive:'ადაპტიური',section:'სექციური',survey:'გამოკითხვა'};
 const STRICT=new Set(['exam','adaptive','section']);
 const STAT={draft:'პროექტი',review:'რეცენზიაზე',published:'გამოქვეყნებული'};
@@ -61,7 +67,8 @@ const riskCls=(r,y=30,rd=70)=>r>=rd?'bad':r>=y?'warn':'ok';
 /* ================= question model ================= */
 /* "Edit form" shape (q.opts, q.ans, q.pairs...) <-> database row (body, payload, answer_key) */
 function toRow(q){
- const r={type:q.type,topic:q.topic,difficulty:q.diff,points:q.pts,tags:q.tags,body:q.text,explanation:q.expl||'',payload:{},answer_key:{}};
+ const r={type:q.type,topic:q.topic||'ზოგადი',difficulty:q.diff||2,points:q.type==='info'?0:q.pts,tags:q.tags||[],body:q.text,explanation:q.expl||'',payload:{},answer_key:{}};
+ if('folder' in q)r.folder_id=q.folder||null;if('parent' in q)r.parent_id=q.parent||null;if('gpos' in q)r.group_pos=q.gpos||0;
  switch(q.type){
   case 'single':r.payload={options:q.opts};r.answer_key=q.ans==null?{}:{correct:q.ans};break;
   case 'multi':r.payload={options:q.opts};r.answer_key={correct:q.ans};break;
@@ -78,7 +85,7 @@ function toRow(q){
 }
 function fromRow(r){
  const k=r.answer_key||{},p=r.payload||{};
- const q={id:r.id,type:r.type,topic:r.topic,diff:r.difficulty,pts:+r.points,tags:r.tags||[],text:r.body,expl:r.explanation||'',version:r.version};
+ const q={id:r.id,type:r.type,topic:r.topic,diff:r.difficulty,pts:+r.points,tags:r.tags||[],text:r.body,expl:r.explanation||'',version:r.version,folder:r.folder_id||null,parent:r.parent_id||null,gpos:r.group_pos||0};
  switch(r.type){
   case 'single':q.opts=p.options||[];q.ans=k.correct??null;break;
   case 'multi':q.opts=p.options||[];q.ans=k.correct||[];break;
@@ -94,8 +101,8 @@ function fromRow(r){
  return q;
 }
 const correctText=r=>{const k=r.answer_key||{},p=r.payload||{};switch(r.type){
- case 'single':return k.correct==null?'—':(p.options||[])[k.correct];
- case 'multi':return (k.correct||[]).map(i=>p.options[i]).join(', ');
+ case 'single':return k.correct==null?'—':plain((p.options||[])[k.correct]);
+ case 'multi':return (k.correct||[]).map(i=>plain(p.options[i])).join(', ');
  case 'tf':return k.correct?'სწორია':'მცდარია';
  case 'match':return (p.left||[]).map((l,i)=>l+' → '+k.correct[i]).join('; ');
  case 'order':return (k.correct||[]).join(' → ');
@@ -113,7 +120,8 @@ function renderQ(q,a,o={}){
  switch(q.type){
   case 'single':case 'multi':{const multi=q.type==='multi',opts=p.options||[];
    h+=`<div class="opts">${ord(opts.length).map(i=>{const on=multi?(a||[]).includes(i):a===i;let cls='';if(key&&key.correct!=null){const ok=multi?key.correct.includes(i):key.correct===i;cls=ok?' good':on?' wrong':''}return `<label class="opt${cls}"><input type="${multi?'checkbox':'radio'}" name="${nm}" value="${i}" ${D} data-k="${q.type}"${on?' checked':''}${dis}><span>${tex(opts[i])}</span></label>`}).join('')}</div>`;
-   if(multi)h+='<p class="hint" style="margin-top:6px">შეიძლება რამდენიმე სწორი პასუხი იყოს. მცდარი მონიშვნა ქულას ამცირებს.</p>';break}
+   if(multi)h='<p class="multi-note">ამ კითხვას აქვს ერთზე მეტი სწორი პასუხი. მონიშნეთ ყველა სწორი.</p>'+h;break}
+  case 'info':break;
   case 'tf':h+=`<div class="opts">${[true,false].map(v=>`<label class="opt${key?(key.correct===v?' good':a===v?' wrong':''):''}"><input type="radio" name="${nm}" value="${v}" ${D} data-k="tf"${a===v?' checked':''}${dis}><span>${v?'სწორია':'მცდარია'}</span></label>`).join('')}</div>`;break;
   case 'match':h+=(p.left||[]).map((l,i)=>`<div class="mrow"><span>${tex(l)}</span><select ${D} data-k="match" data-i="${i}" aria-label="${esc(l)}"${dis}><option value="">— აირჩიეთ —</option>${(p.right||[]).map(x=>`<option${(a||[])[i]===x?' selected':''}>${esc(x)}</option>`).join('')}</select></div>`).join('');break;
   case 'order':{const cur=Array.isArray(a)&&a.length===(p.items||[]).length?a:(p.items||[]);h+=`<ol class="ord">${cur.map((x,i)=>`<li><span>${tex(x)}</span><button class="btn sm" data-a="ord" data-q="${q.id}" data-i="${i}" data-d="-1" aria-label="ზემოთ"${i===0||o.ro?' disabled':''}>↑</button><button class="btn sm" data-a="ord" data-q="${q.id}" data-i="${i}" data-d="1" aria-label="ქვემოთ"${i===cur.length-1||o.ro?' disabled':''}>↓</button></li>`).join('')}</ol><p class="hint" style="margin-top:6px">ისრებით დაალაგეთ სწორი თანმიმდევრობით</p>`;break}
@@ -163,7 +171,7 @@ async function render(){
 const polls=[];const stopPolls=()=>{while(polls.length)clearInterval(polls.pop())};
 
 /* ================= PARTICIPANT ================= */
-const P={stage:'code',code:'',info:null,token:store.get('tp-token'),st:null,qc:{},ans:{},cur:0,queue:store.get('tp-queue',[]),off:false,res:null,consent:false,cam:null,mic:null,camOk:false,ai:null,caps:{},lastEv:{},offset:0,fb:{},busy:false};
+const P={stage:'code',code:'',info:null,token:store.get('tp-token'),st:null,qc:{},ans:{},cur:0,queue:store.get('tp-queue',[]),off:false,res:null,consent:false,cam:null,mic:null,camOk:false,ai:null,caps:{},lastEv:{},offset:0,fb:{},busy:false,agree:false,seenF:{}};
 if(P.token)P.stage='resume';
 const devId=store.get('tp-dev')||(()=>{const d=crypto.randomUUID();store.set('tp-dev',d);return d})();
 
@@ -171,6 +179,7 @@ async function vExam(){
  if(P.stage==='resume'){try{await loadState();P.stage=['done','terminated'].includes(P.st.status)?'done':'run';if(P.stage==='done')await finish(true);else{await loadQ(P.cur);if(STRICT.has(P.st.mode))await camStart(false)}}catch(e){if(isNet(e)){return `<div class="empty">ქსელთან კავშირი ვერ დამყარდა. <button class="btn" data-a="reload">თავიდან ცდა</button></div>`}store.del('tp-token');P.token=null;P.stage='code'}}
  if(P.stage==='code')return pCode();
  if(P.stage==='check')return pCheck();
+ if(P.stage==='intro')return pIntro();
  if(P.stage==='run'){startRunLoops();return pRun()}
  if(P.stage==='start')return P.err?`<div class="empty">${esc(P.err)}<br><button class="btn" data-a="xout" style="margin-top:12px">უკან</button></div>`:'<p class="sub"><span class="spin"></span> ტესტი იხსნება…</p>';
  return pDone();
@@ -186,15 +195,23 @@ async function codeLogin(code){
   const r=await rpc('participant_login',{p_code:P.code});
   if(r.error){P.err=ERR[r.error]||r.error;if(r.starts_at)P.err+=' დაწყება: '+fmt(r.starts_at)}
   else if(r.resume){P.token=r.resume;store.set('tp-token',P.token);P.stage='resume'}
-  else{P.info=r;P.stage=r.strict?'check':'start';if(!r.strict){P.busy=false;return startAttempt()}}
+  else{P.info=r;P.agree=false;P.seenF={};P.stage=r.strict?'check':r.instruction?'intro':'start';if(P.stage==='start'){P.busy=false;return startAttempt()}}
  }catch(e){P.err=errText(e)}
  P.busy=false;render();
 }
+const hasInstr=i=>!!(i&&i.instruction&&plain(i.instruction).trim()||/<img/i.test(i?.instruction||''));
+function instrBox(i){return `<section class="panel instr"><h2>ინსტრუქცია</h2><div class="instr-body">${tex(i.instruction)}</div><label class="chk" style="margin-top:12px"><input type="checkbox" data-c="agree"${P.agree?' checked':''}> წავიკითხე ინსტრუქცია და ვეთანხმები</label></section>`}
+function pIntro(){
+ const i=P.info;
+ return `<div style="max-width:820px;margin:0 auto"><h1>${esc(i.test)}</h1><p class="sub" style="margin-bottom:16px">${esc(i.participant)} · ${MODES[i.mode]}${i.minutes?` · ${i.minutes} წთ`:''}</p>
+ ${instrBox(i)}<button class="btn pri" data-a="xstart" style="width:100%;margin-top:14px"${P.agree&&!P.busy?'':' disabled'}>${P.busy?'<span class="spin"></span>':'ტესტის დაწყება'}</button>${P.agree?'':'<p class="hint" style="margin-top:8px">დასაწყებად მონიშნეთ „ვეთანხმები“.</p>'}${P.err?`<p class="err">${esc(P.err)}</p>`:''}</div>`;
+}
 function pCheck(){
  const i=P.info, ext=window.screen&&'isExtended' in screen?screen.isExtended:null;
- const ready=P.consent&&P.camOk&&P.caps.face&&P.caps.doc;
+ const ready=P.consent&&P.camOk&&P.caps.face&&P.caps.doc&&(!hasInstr(i)||P.agree);
  const chk=[[!!document.documentElement.requestFullscreen,'სრული ეკრანის რეჟიმი ხელმისაწვდომია'],[ext===false||ext===null,ext===null?'მეორე მონიტორი: ბრაუზერი ვერ ამოწმებს — გამორთეთ ხელით':'მეორე მონიტორი არ არის მიერთებული'],[!navigator.webdriver,'ავტომატიზაცია არ ჩანს'],[navigator.onLine,'ინტერნეტ-კავშირი აქტიურია'],[P.camOk,P.camOk?'კამერა და მიკროფონი ჩართულია':'კამერა ჯერ არ არის ჩართული'],[P.ai===true?true:P.ai===false?false:null,P.ai===true?'სახის ამოცნობა მუშაობს':P.ai===false?'სახის ამოცნობა ვერ ჩაიტვირთა (ჩანაწერი მაინც გაიგზავნება)':P.camOk?'სახის ამოცნობის ჩატვირთვა…':'სახის ამოცნობა ჩაირთვება კამერასთან ერთად']];
  return `<h1>${esc(i.test)}: მზადება</h1><p class="sub" style="margin-bottom:16px">${esc(i.participant)} · ${MODES[i.mode]} · ${i.minutes} წთ${i.extra?` + ${i.extra} წთ დამატებითი`:''}</p>
+ ${hasInstr(i)?instrBox(i):''}
  <div class="grid2"><div class="steps">
  <section class="panel"><h2>1. თანხმობა</h2><p>ტესტის განმავლობაში კამერა ყოველ ${CFG.frameEverySec} წამში ერთ კადრს უგზავნის ზედამხედველს (პროქტორს), ხოლო საეჭვო მომენტში (სახე არ ჩანს, კადრში ორი ადამიანია, ისმის საუბარი, დატოვეთ ფანჯარა) კადრი ინახება. ზედამხედველს შეუძლია ტესტის დროს ნახოს თქვენი კამერის პირდაპირი გამოსახულება და ხმა (ეკრანზე გამოჩნდება შესაბამისი ნიშანი). ხმა და ვიდეო არ იწერება — ინახება მხოლოდ ცალკეული კადრები. კომპიუტერი მხოლოდ ნიშნავს საეჭვო მომენტებს; გადაწყვეტილებას ყოველთვის ადამიანი იღებს. ჩანაწერები ინახება შეზღუდული ვადით და შემდეგ ავტომატურად იშლება. გაქვთ უფლება ნახოთ საკუთარი ჩანაწერი და გაასაჩივროთ გადაწყვეტილება.</p>
  <label class="chk"><input type="checkbox" data-c="consent"${P.consent?' checked':''}> წავიკითხე და ვეთანხმები</label>
@@ -204,7 +221,7 @@ function pCheck(){
  </section></div>
  <div class="steps"><section class="panel"><h2>3. სისტემის შემოწმება</h2><ul class="chk-list">${chk.map(([v,l])=>`<li><b style="color:${v===null?'var(--mute)':v?'var(--ok)':'var(--bad)'}">${v===null?'○':v?'✓':'✕'}</b><span>${l}</span></li>`).join('')}</ul></section>
  <section class="panel"><h2>წესები</h2><ul class="chk-list"><li><b>•</b><span>ტესტი გაიხსნება სრულ ეკრანზე. სხვა ფანჯარაზე გადასვლა, კოპირება, ჩასმა და სრული ეკრანიდან გასვლა ფიქსირდება.</span></li><li><b>•</b><span>პასუხები ავტომატურად ინახება. კავშირის გაწყვეტისას გააგრძელეთ — პასუხები გაიგზავნება აღდგენისას. გვერდის დახურვის შემთხვევაში შედით იმავე კოდით.</span></li><li><b>•</b><span>${i.mode==='section'?'სექციას აქვს საკუთარი დრო; წინა სექციაში დაბრუნება შეუძლებელია.':i.mode==='adaptive'?'შემდეგი კითხვის სირთულე წინა პასუხზეა დამოკიდებული; უკან დაბრუნება შეუძლებელია.':'შეგიძლიათ კითხვებს შორის გადაადგილება და მონიშვნა.'}</span></li></ul>
- <button class="btn pri" data-a="xstart" style="width:100%;margin-top:14px"${ready&&!P.busy?'':' disabled'}>${P.busy?'<span class="spin"></span>':'ტესტის დაწყება'}</button>${ready?'':'<p class="hint" style="margin-top:8px">საჭიროა თანხმობა, ჩართული კამერა, სახისა და დოკუმენტის გადაღება</p>'}${P.err?`<p class="err">${esc(P.err)}</p>`:''}</section></div></div>`;
+ <button class="btn pri" data-a="xstart" style="width:100%;margin-top:14px"${ready&&!P.busy?'':' disabled'}>${P.busy?'<span class="spin"></span>':'ტესტის დაწყება'}</button>${ready?'':'<p class="hint" style="margin-top:8px">საჭიროა თანხმობა'+(hasInstr(i)?', ინსტრუქციაზე „ვეთანხმები“':'')+', ჩართული კამერა, სახისა და დოკუმენტის გადაღება</p>'}${P.err?`<p class="err">${esc(P.err)}</p>`:''}</section></div></div>`;
 }
 /* ---------- camera, microphone, face detection ---------- */
 async function camStart(fromClick){
@@ -290,21 +307,28 @@ function pRun(){
  const wm=Array(40).fill((st.pid+' · '+st.name+'      ').repeat(6)).join('\n');
  const chatN=st.chat.filter(m=>m.p).length, fb=P.fb[q.id];
  const adDone=st.mode==='adaptive'&&st.count>=st.target;
+ const infoS=new Set(st.info_ids||[]),isInfo=q.type==='info'||infoS.has(q.id);
+ const num={};let nn=0;for(const i of idx){const qid=st.question_ids[i];if(!infoS.has(qid))num[i]=++nn}
+ const total=st.mode==='adaptive'?st.target:nn;
+ const locked=strict&&st.status==='run'&&document.fullscreenEnabled&&!document.fullscreenElement&&!st.unlocked;
+ let fin='';if(q.folder&&q.folder.instruction){const open=!P.seenF[q.folder.id];P.seenF[q.folder.id]=1;fin=`<details class="finstr"${open?' open':''}><summary>ინსტრუქცია: ${esc(q.folder.name)}</summary><div>${tex(q.folder.instruction)}</div></details>`}
+ const ctx=q.parent?`<details class="pctx" open><summary>${q.parent.type==='info'?'საერთო ინსტრუქცია / ტექსტი':'ძირითადი კითხვა'}</summary><div>${tex(q.parent.body)}</div></details>`:'';
  return `${st.warning?`<div class="banner warn"><span><b>ზედამხედველი:</b> ${esc(st.warning)}</span><button class="btn sm" data-a="wok">გასაგებია</button></div>`:''}
  <div class="banner bad" id="xflash" style="display:${P.flash&&now()-P.flash.t<6000?'flex':'none'}">${P.flash?'დაფიქსირდა: '+esc(P.flash.txt)+'. ინფორმაცია გადაეცა ზედამხედველს.':''}</div>
- ${strict&&!document.fullscreenElement?'<div class="banner info"><span>ტესტი უნდა მიმდინარეობდეს სრულ ეკრანზე.</span><button class="btn sm pri" data-a="fs">სრულ ეკრანზე დაბრუნება</button></div>':''}
+ ${locked?`<div class="lock"><div class="panel"><h2>ტესტი დაბლოკილია</h2><p>თქვენ გახვედით სრული ეკრანიდან. ეს დაფიქსირდა და ეცნობა ზედამხედველს. გასაგრძელებლად დაბრუნდით სრულ ეკრანზე.</p><button class="btn pri" data-a="fs" style="width:100%">სრულ ეკრანზე დაბრუნება</button>${st.has_exit_code?`<p class="hint" style="margin:14px 0 6px">ან შეიყვანეთ ადმინისტრატორის მიერ მოცემული კოდი, რომ გააგრძელოთ სრული ეკრანის გარეშე:</p><div class="row"><input id="xunl" class="mono" autocomplete="off" placeholder="კოდი"><button class="btn" data-a="xunlock">დადასტურება</button></div>`:''}</div></div>`:''}
+ ${strict&&!document.fullscreenElement&&!locked&&!st.unlocked?'<div class="banner info"><span>ტესტი უნდა მიმდინარეობდეს სრულ ეკრანზე.</span><button class="btn sm pri" data-a="fs">სრულ ეკრანზე დაბრუნება</button></div>':''}
  <div class="xbar"><div style="flex:1 1 14em"><b>${esc(st.test)}</b><div class="sub" style="font-size:13px">${esc(st.name)} · ${MODES[st.mode]}${st.mode==='section'?` · სექცია ${st.section+1}/${st.sections.length}`:''}</div></div>
  <span class="pill ${P.off?'off':''}" id="xsave">${P.queue.length?`${P.queue.length} პასუხი იგზავნება…`:'ყველა პასუხი შენახულია'}</span>
  <button class="btn sm" data-a="xchat">ჩატი${chatN?` <span class="badge">${chatN}</span>`:''}</button>
  ${st.deadline?`<span class="timer" id="xtimer">--:--</span>`:''}<button class="btn pri" data-a="xsubmit">დასრულება</button></div>
- <div class="xwrap"><nav class="xnav" aria-label="კითხვები">${idx.map((i,n)=>{const qid=st.question_ids[i];return `<button class="${P.answered.has(qid)?'a':''}${i===P.cur?' c':''}${(P.flags||[]).includes(qid)?' fl':''}" data-a="xgo" data-i="${i}"${st.mode==='adaptive'&&i!==P.cur?' disabled':''} aria-label="კითხვა ${n+1}">${n+1}</button>`}).join('')}${st.mode==='adaptive'?Array(Math.max(0,st.target-st.count)).fill('<button disabled>·</button>').join(''):''}</nav>
+ <div class="xwrap"><nav class="xnav" aria-label="კითხვები">${idx.map((i,n)=>{const qid=st.question_ids[i];return `<button class="${infoS.has(qid)?'i':P.answered.has(qid)?'a':''}${i===P.cur?' c':''}${(P.flags||[]).includes(qid)?' fl':''}" data-a="xgo" data-i="${i}"${st.mode==='adaptive'&&i!==P.cur?' disabled':''} aria-label="${infoS.has(qid)?'ინსტრუქცია':'კითხვა '+num[i]}">${infoS.has(qid)?'ℹ':num[i]}</button>`}).join('')}${st.mode==='adaptive'?Array(Math.max(0,st.target-st.count)).fill('<button disabled>·</button>').join(''):''}</nav>
  <section class="xq">${strict?`<div class="wm" aria-hidden="true">${esc(wm)}</div>`:''}
  ${st.status==='paused'?'<div class="over"><div><h2>ტესტი შეჩერებულია ზედამხედველის მიერ</h2><p class="sub">დრო გაჩერებულია. დაელოდეთ ან მიწერეთ ჩატში.</p></div></div>':''}
- <div class="qwrap"><div class="qmeta" style="margin-bottom:10px"><span>კითხვა ${pos+1} / ${st.mode==='adaptive'?st.target:idx.length}</span><span class="chip">${TYPES[q.type]}</span><span>${q.points} ქულა</span></div>
- ${renderQ(q,P.ans[q.id],{seed:P.token,ro:!!fb||st.status!=='run',key:fb?.key})}
+ <div class="qwrap">${fin}${ctx}<div class="qmeta" style="margin-bottom:10px">${isInfo?'<span><b>ინსტრუქცია</b></span>':`<span>კითხვა ${st.mode==='adaptive'?pos+1:num[P.cur]} / ${total}</span><span class="chip">${TYPES[q.type]}</span><span>${q.points} ქულა</span>`}</div>
+ ${renderQ(q,P.ans[q.id],{seed:P.token,ro:locked||!!fb||st.status!=='run',key:fb?.key})}
  ${fb?`<div class="fb ${fb.ok?'ok':'no'}"><b>${fb.ok?'სწორია':'არასწორია'}</b>${fb.explanation?'<br>'+tex(fb.explanation):''}</div>`:''}
  <div class="xfoot"><div class="acts">${st.mode==='adaptive'||st.mode==='section'?'':`<button class="btn" data-a="xprev"${pos<=0?' disabled':''}>← წინა</button>`}${st.mode==='adaptive'?'':`<button class="btn" data-a="xflag">${(P.flags||[]).includes(q.id)?'მონიშვნის მოხსნა':'მონიშვნა გადასახედად'}</button>`}</div>
- <div class="acts">${st.mode==='practice'&&!fb&&!MANUAL.has(q.type)?'<button class="btn dark" data-a="xcheck">პასუხის შემოწმება</button>':''}
+ <div class="acts">${st.mode==='practice'&&!fb&&!isInfo&&!MANUAL.has(q.type)?'<button class="btn dark" data-a="xcheck">პასუხის შემოწმება</button>':''}
  ${st.mode==='adaptive'?(adDone?'':'<button class="btn pri" data-a="xadnext">შემდეგი →</button>'):last?(st.mode==='section'&&st.section<st.sections.length-1?'<button class="btn pri" data-a="xsecnext">შემდეგი სექცია →</button>':''):'<button class="btn pri" data-a="xnext">შემდეგი →</button>'}</div></div></div></section></div>`;
 }
 let runLoops=false;
@@ -424,58 +448,162 @@ function vStaffLogin(){
 }
 
 /* ================= STAFF: question bank ================= */
-let QS=[];const F={q:'',topic:'',type:'',diff:''};
+let QS=[],FD=[];const F={q:'',type:'',diff:'',folder:store.get('tp-folder','')};
 const topics=()=>[...new Set(QS.map(q=>q.topic))].sort();
-async function loadQs(){QS=(await q(sb.from('questions').select('*').eq('archived',false).order('updated_at',{ascending:false}))).map(r=>({...fromRow(r),row:r}))}
+const fname=id=>FD.find(f=>f.id===id)?.name||'ფოლდერის გარეშე';
+async function loadQs(){
+ const [rows,fds]=await Promise.all([q(sb.from('questions').select('*').eq('archived',false).order('created_at',{ascending:true})),q(sb.from('folders').select('*').order('sort').order('name'))]);
+ FD=fds;QS=rows.map(r=>({...fromRow(r),row:r}));
+ if(F.folder&&F.folder!=='none'&&!FD.find(f=>f.id===F.folder))F.folder='';
+}
+const inFolder=x=>!F.folder?true:F.folder==='none'?!x.folder:x.folder===F.folder;
+const kindLabel=x=>x.type==='single'?'დახურული · ერთი სწორი':x.type==='multi'?'დახურული · რამდენიმე სწორი':x.type==='essay'||x.type==='short'?'ღია':TYPES[x.type];
+function qCard(x,child){
+ const kids=child?[]:QS.filter(y=>y.parent===x.id).sort((a,b)=>a.gpos-b.gpos);
+ const prev=plain(x.text),img=/<img/i.test(x.text)||(x.opts||[]).some(o=>/<img/i.test(o));
+ return `<article class="qrow${child?' child':''}"><div class="qmeta"><span class="chip pink">${kindLabel(x)}</span>${!F.folder?`<span class="chip">${esc(fname(x.folder))}</span>`:''}${x.type==='info'?'':`<span class="chip ${x.diff===3?'bad':x.diff===2?'warn':'ok'}">${DIFF[x.diff]}</span><span>${x.pts} ქულა</span>`}${kids.length?`<span class="chip ok">ჯგუფი: ${kids.length} მიბმული</span>`:''}${img?'<span class="chip">სურათი</span>':''}</div>
+ <div class="qtext">${esc(prev.slice(0,240))}${prev.length>240?'…':''}</div>
+ <div class="ra"><button class="btn sm" data-a="qedit" data-id="${x.id}">რედაქტირება</button>${child?'':`<button class="btn sm" data-a="qchild" data-id="${x.id}">+ მიბმული კითხვა</button>`}<button class="btn sm" data-a="qhist" data-id="${x.id}">ისტორია</button><button class="btn sm bad" data-a="qdel" data-id="${x.id}">არქივში</button></div></article>
+ ${kids.map(k=>qCard(k,true)).join('')}`;
+}
 function bankList(){
  const s=F.q.toLowerCase();
- const L=QS.filter(x=>(!F.topic||x.topic===F.topic)&&(!F.type||x.type===F.type)&&(!F.diff||x.diff==F.diff)&&(!s||(x.text+' '+x.tags.join(' ')+' '+x.topic).toLowerCase().includes(s)));
- return L.length?L.map(x=>`<article class="qrow"><div class="qmeta"><span class="chip pink">${TYPES[x.type]}</span><span class="chip">${esc(x.topic)}</span><span class="chip ${x.diff===3?'bad':x.diff===2?'warn':'ok'}">${DIFF[x.diff]}</span><span>${x.pts} ქულა · ვერსია ${x.version}</span></div><div class="qtext">${tex(plain(x.text))}</div><div class="tags">${x.tags.map(t=>'#'+esc(t)).join(' ')}</div><div class="ra"><button class="btn sm" data-a="qedit" data-id="${x.id}">რედაქტირება</button><button class="btn sm" data-a="qhist" data-id="${x.id}">ისტორია</button><button class="btn sm bad" data-a="qdel" data-id="${x.id}">არქივში</button></div></article>`).join(''):`<div class="empty">${QS.length?'ფილტრს არცერთი კითხვა არ შეესაბამება.':'ბანკი ცარიელია. დაამატეთ კითხვა ან გამოიყენეთ იმპორტი.'}</div>`;
+ const match=x=>(!F.type||x.type===F.type||(F.type==='closed'&&(x.type==='single'||x.type==='multi'))||(F.type==='open'&&(x.type==='short'||x.type==='essay')))&&(!F.diff||x.diff==F.diff)&&(!s||(plain(x.text)+' '+x.tags.join(' ')).toLowerCase().includes(s));
+ const tops=QS.filter(x=>!x.parent&&inFolder(x)&&(match(x)||QS.some(k=>k.parent===x.id&&match(k))));
+ return tops.length?tops.map(x=>qCard(x)).join(''):`<div class="empty">${QS.filter(inFolder).length?'ფილტრს არცერთი კითხვა არ შეესაბამება.':FD.length?'ამ ფოლდერში კითხვები ჯერ არ არის. დაამატეთ ხელით ან ატვირთეთ Word, PDF ან Excel ფაილი.':'ჯერ შექმენით თემატური ფოლდერი (მარცხნივ), შემდეგ დაამატეთ კითხვები.'}</div>`;
 }
 async function vBank(){
  await loadQs();
+ const cnt=id=>QS.filter(x=>id==='none'?!x.folder:x.folder===id).length,cur=FD.find(f=>f.id===F.folder);
+ const typeOpts={closed:'დახურული',open:'ღია',info:'ინსტრუქცია / საერთო ტექსტი',...Object.fromEntries(Object.entries(TYPES).filter(([k])=>!['single','multi','short','essay','info'].includes(k)))};
  const sel=(id,label,obj,val)=>`<select id="${id}" data-c="bf" aria-label="${label}"><option value="">${label}: ყველა</option>${Object.entries(obj).map(([k,v])=>`<option value="${esc(k)}"${String(val)===String(k)?' selected':''}>${esc(v)}</option>`).join('')}</select>`;
- return `<div class="head"><div><h1>კითხვების ბანკი</h1><p class="sub">${QS.length} კითხვა · ${topics().length} თემა · სწორი პასუხები მონაწილის ბრაუზერში არასოდეს იგზავნება</p></div>
- <div class="acts"><button class="btn" data-a="tpl">CSV შაბლონი</button><button class="btn" data-a="import">იმპორტი</button><button class="btn pri" data-a="qedit">ახალი კითხვა</button></div></div>
- <div class="bar"><input type="search" id="bq" data-c="bf" placeholder="ძებნა ტექსტით, თემით ან თეგით" value="${esc(F.q)}" aria-label="ძებნა">${sel('btopic','თემა',Object.fromEntries(topics().map(t=>[t,t])),F.topic)}${sel('btype','ტიპი',TYPES,F.type)}${sel('bdiff','სირთულე',DIFF,F.diff)}</div>
- <div id="qlist">${bankList()}</div>`;
+ return `<div class="head"><div><h1>კითხვების ბანკი</h1><p class="sub">${QS.length} კითხვა · ${FD.length} ფოლდერი · სწორი პასუხები მონაწილის ბრაუზერში არასოდეს იგზავნება</p></div>
+ <div class="acts"><button class="btn" data-a="tpl">Excel შაბლონი</button><button class="btn" data-a="import">იმპორტი: Word, PDF, Excel</button><button class="btn pri" data-a="qedit">ახალი კითხვა</button></div></div>
+ <div class="bank"><aside class="folders panel"><h2>ფოლდერები</h2>
+  <button class="fitem${!F.folder?' on':''}" data-a="fsel" data-id=""><span>ყველა კითხვა</span><b>${QS.length}</b></button>
+  ${FD.map(f=>`<button class="fitem${F.folder===f.id?' on':''}" data-a="fsel" data-id="${f.id}"><span>${esc(f.name)}</span><b>${cnt(f.id)}</b></button>`).join('')}
+  ${cnt('none')?`<button class="fitem${F.folder==='none'?' on':''}" data-a="fsel" data-id="none"><span>ფოლდერის გარეშე</span><b>${cnt('none')}</b></button>`:''}
+  <button class="btn sm" data-a="fedit" style="margin-top:10px;width:100%">+ ახალი ფოლდერი</button></aside>
+ <div class="bank-main">${cur?`<section class="panel fhead"><div class="head" style="margin:0"><div><h2 style="margin:0">${esc(cur.name)}</h2>${cur.description?`<div class="sub" style="margin-top:6px">${tex(cur.description)}</div>`:''}</div><div class="acts"><button class="btn sm" data-a="fedit" data-id="${cur.id}">ფოლდერის რედაქტირება</button><button class="btn sm bad" data-a="fdel" data-id="${cur.id}">წაშლა</button></div></div>
+  ${cur.instruction?`<details class="finstr" style="margin-top:10px"><summary>მონაწილის ინსტრუქცია</summary><div>${tex(cur.instruction)}</div></details>`:'<p class="hint" style="margin:8px 0 0">მონაწილის ინსტრუქცია მითითებული არ არის.</p>'}</section>`:''}
+ <div class="bar"><input type="search" id="bq" data-c="bf" placeholder="ძებნა ტექსტით ან თეგით" value="${esc(F.q)}" aria-label="ძებნა">${sel('btype','ტიპი',typeOpts,F.type)}${sel('bdiff','სირთულე',DIFF,F.diff)}</div>
+ <div id="qlist">${bankList()}</div></div></div>`;
 }
+/* folders */
+function fEdit(id){
+ const f=id?FD.find(x=>x.id===id):{name:'',description:'',instruction:''};
+ modal(`<h2>${id?'ფოლდერის რედაქტირება':'ახალი ფოლდერი'}</h2><input type="hidden" id="fe-id" value="${esc(id||'')}">
+ <label class="f">სახელი<input id="fe-name" value="${esc(f.name)}" placeholder="მაგ. მათემატიკა, ლოგიკა, კანონმდებლობა"></label>
+ <div class="f"><span>აღწერა (ჩანს მხოლოდ პერსონალისთვის)</span>${rte('fe-desc',f.description)}</div>
+ <div class="f"><span>ინსტრუქცია მონაწილისთვის</span><p class="hint" style="margin:0 0 6px">ტესტის დროს ჩანს ამ ფოლდერის კითხვებთან. შეიძლება ცარიელი დარჩეს.</p>${rte('fe-instr',f.instruction)}</div>
+ <p class="err" id="fe-err"></p><div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" data-a="fsave">შენახვა</button></div>`,true);
+}
+async function fSave(){
+ const id=$('#fe-id').value,name=$('#fe-name').value.trim();if(!name){$('#fe-err').textContent='შეიყვანეთ სახელი';return}
+ const row={name,description:rteVal('fe-desc'),instruction:rteVal('fe-instr'),updated_at:new Date().toISOString()};
+ try{
+  if(id){await q(sb.from('folders').update(row).eq('id',id));await q(sb.from('questions').update({topic:name}).eq('folder_id',id))}
+  else{const r=await q(sb.from('folders').insert({...row,created_by:ME.user.id}).select().single());F.folder=r.id;store.set('tp-folder',r.id)}
+  await audit(`ფოლდერი „${name}“ ${id?'განახლდა':'შეიქმნა'}`);close();render();
+ }catch(e){$('#fe-err').textContent=errText(e)}
+}
+
+/* ---------- rich text editor ---------- */
+function rte(id,html,small){
+ const v=isHTML(html)?clean(html):esc(html||'').replace(/\n/g,'<br>');
+ return `<div class="rte${small?' sm':''}"><div class="rte-tb" role="toolbar" aria-label="ფორმატირება">
+ <button type="button" data-cmd="bold" title="მუქი"><b>B</b></button><button type="button" data-cmd="italic" title="დახრილი"><i>I</i></button><button type="button" data-cmd="underline" title="ხაზგასმული"><u>U</u></button>
+ <select data-cmdsel="fontSize" title="ზომა" aria-label="ტექსტის ზომა"><option value="">ზომა</option><option value="2">პატარა</option><option value="3">ჩვეულებრივი</option><option value="5">დიდი</option><option value="6">ძალიან დიდი</option></select>
+ <label class="rte-color" title="ტექსტის ფერი"><span>A</span><input type="color" data-cmdsel="foreColor" value="#c0392b" aria-label="ტექსტის ფერი"></label>
+ ${small?'':'<button type="button" data-cmd="insertUnorderedList" title="სია">•≡</button><button type="button" data-cmd="insertOrderedList" title="დანომრილი სია">1.</button><button type="button" data-cmd="justifyLeft" title="მარცხნივ">⇤</button><button type="button" data-cmd="justifyCenter" title="ცენტრში">↔</button>'}
+ <button type="button" data-cmd="removeFormat" title="ფორმატის მოხსნა">✕ ფორმატი</button>
+ <label class="rte-img" title="სურათის ჩასმა">სურათი<input type="file" accept="image/*" data-rteimg="1" hidden></label></div>
+ <div class="rte-ed" id="${id}" contenteditable="true">${v}</div></div>`;
+}
+const rteVal=id=>{const el=$('#'+id);if(!el)return '';if(!el.textContent.trim()&&!el.querySelector('img'))return '';return clean(el.innerHTML).trim()};
+let rteRange=null,rteEl=null;
+document.addEventListener('selectionchange',()=>{const s=getSelection();if(!s.rangeCount)return;const n=s.anchorNode,ed=(n&&(n.nodeType===1?n:n.parentElement))?.closest?.('.rte-ed');if(ed){rteRange=s.getRangeAt(0).cloneRange();rteEl=ed}});
+const rteRestore=ed=>{ed.focus();if(rteRange&&rteEl===ed){const s=getSelection();s.removeAllRanges();s.addRange(rteRange)}};
+document.addEventListener('mousedown',e=>{const b=e.target.closest?.('.rte-tb button[data-cmd]');if(!b)return;e.preventDefault();const ed=b.closest('.rte').querySelector('.rte-ed');rteRestore(ed);document.execCommand('styleWithCSS',false,false);document.execCommand(b.dataset.cmd,false,null)});
+document.addEventListener('change',e=>{const el=e.target;
+ if(el.dataset?.cmdsel){if(!el.value)return;const ed=el.closest('.rte').querySelector('.rte-ed');rteRestore(ed);document.execCommand('styleWithCSS',false,el.dataset.cmdsel==='foreColor');document.execCommand(el.dataset.cmdsel,false,el.value);if(el.tagName==='SELECT')el.value=''}
+ if(el.dataset?.rteimg){const f=el.files[0];el.value='';if(f)rteImage(el.closest('.rte').querySelector('.rte-ed'),f)}});
+async function imgData(f,max=1100){
+ if(!/^image\//.test(f.type))throw 'აირჩიეთ სურათის ფაილი';
+ const url=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(f)});
+ if(f.size<200*1024&&/png|gif|jpeg|webp/.test(f.type))return url;
+ const im=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});
+ const k=Math.min(1,max/im.width),c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);
+ const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);return c.toDataURL('image/jpeg',0.85);
+}
+async function rteImage(ed,f){try{const u=await imgData(f);rteRestore(ed);document.execCommand('insertHTML',false,`<img src="${u}" alt="">`)}catch(e){toast(typeof e==='string'?e:'სურათი ვერ ჩაისვა')}}
+document.addEventListener('paste',e=>{const ed=e.target.closest?.('.rte-ed');if(!ed)return;const f=[...(e.clipboardData?.files||[])].find(x=>/^image\//.test(x.type));if(f){e.preventDefault();rteImage(ed,f)}},true);
+
+/* ---------- question editor ---------- */
 const SPEC={
- single:['თითო ვარიანტი ახალ ხაზზე; სწორს წინ დაუწერეთ *. გამოკითხვის კითხვას * არ სჭირდება.',x=>x.opts.map((o,i)=>(i===x.ans?'*':'')+o).join('\n'),(s,x)=>{const L=lines(s);x.opts=L.map(l=>l.replace(/^\*\s*/,''));const i=L.findIndex(l=>l.startsWith('*'));x.ans=i<0?null:i;if(x.opts.length<2)throw 'საჭიროა მინიმუმ 2 ვარიანტი'}],
- multi:['თითო ვარიანტი ახალ ხაზზე; ყველა სწორს წინ *.',x=>x.opts.map((o,i)=>(x.ans.includes(i)?'*':'')+o).join('\n'),(s,x)=>{const L=lines(s);x.opts=L.map(l=>l.replace(/^\*\s*/,''));x.ans=L.map((l,i)=>l.startsWith('*')?i:-1).filter(i=>i>=0);if(x.opts.length<2)throw 'საჭიროა მინიმუმ 2 ვარიანტი';if(!x.ans.length)throw 'მონიშნეთ ერთი სწორი პასუხი მაინც'}],
+ single:['თითო ვარიანტი ახალ ხაზზე; სწორს წინ დაუწერეთ *.',x=>x.opts.map((o,i)=>(i===x.ans?'*':'')+o).join('\n'),(s,x)=>{const L=lines(s);x.opts=L.map(l=>l.replace(/^\*\s*/,''));const i=L.findIndex(l=>l.startsWith('*'));x.ans=i<0?null:i;if(x.opts.length<2)throw 'საჭიროა მინიმუმ 2 ვარიანტი'}],
  tf:['დაწერეთ: სწორია ან მცდარია',x=>x.ans?'სწორია':'მცდარია',(s,x)=>{x.ans=/^(სწორ|true|1|კი)/i.test(String(s).trim())}],
  match:['თითო წყვილი ხაზზე: მარცხენა = მარჯვენა',x=>x.pairs.map(p=>p.join(' = ')).join('\n'),(s,x)=>{x.pairs=lines(s).map(l=>l.split('=').map(y=>y.trim()));if(x.pairs.length<2||x.pairs.some(p=>p.length!==2||!p[0]||!p[1]))throw 'ფორმატი: A = B, მინიმუმ 2 წყვილი'}],
  order:['ელემენტები სწორი თანმიმდევრობით, თითო ხაზზე. მონაწილე მათ არეულად დაინახავს.',x=>x.items.join('\n'),(s,x)=>{x.items=lines(s);if(x.items.length<2)throw 'საჭიროა მინიმუმ 2 ელემენტი'}],
  cloze:['გამოტოვება იწერება თავად ტექსტში: [[სწორი|მცდარი|მცდარი]]. ეს ველი ცარიელი რჩება.',()=>'',(s,x)=>{if(!blanks(x.text).length)throw 'ტექსტში ჩასვით მინიმუმ ერთი [[სწორი|მცდარი]]'}],
  numeric:['პასუხი და დასაშვები ცდომილება, მაგ.: 7.07 ± 0.01',x=>x.ans+' ± '+x.tol,(s,x)=>{const m=String(s).replace(/,/g,'.').match(/-?\d+(\.\d+)?/g);if(!m)throw 'მიუთითეთ რიცხვი';x.ans=+m[0];x.tol=m[1]?Math.abs(+m[1]):0}],
  hotspot:['სწორი წერტილი და რადიუსი (−5…5): x, y, r',x=>[x.x,x.y,x.r].join(', '),(s,x)=>{const m=String(s).match(/-?\d+(\.\d+)?/g);if(!m||m.length<2)throw 'ფორმატი: x, y, r';x.x=+m[0];x.y=+m[1];x.r=m[2]?+m[2]:0.5}],
- short:['საკვანძო სიტყვები შემფასებლის მინიშნებისთვის, მძიმით (სიტყვის ფუძე საკმარისია)',x=>(x.kw||[]).join(', '),(s,x)=>{x.kw=String(s).split(',').map(y=>y.trim()).filter(Boolean)}],
  file:['პარამეტრები არ სჭირდება; ფასდება ხელით.',()=>'',()=>{}],
- code:['1-ლი ხაზი: ფუნქციის სახელი. შემდეგ ტესტები: [არგუმენტები] => მოსალოდნელი (JSON). შემფასებელი ტესტებს ერთი ღილაკით უშვებს.',x=>[x.fn,...(x.tests||[]).map(t=>JSON.stringify(t[0])+' => '+JSON.stringify(t[1]))].join('\n'),(s,x)=>{const L=lines(s);if(!L.length)throw 'მიუთითეთ ფუნქციის სახელი';x.fn=L[0];try{x.tests=L.slice(1).map(l=>{const [a,b]=l.split('=>');return [JSON.parse(a),JSON.parse(b)]})}catch(_){throw 'ტესტის ფორმატი: [1,2] => 3'}if(!x.tests.length)throw 'დაამატეთ მინიმუმ 1 ტესტი'}]
+ code:['1-ლი ხაზი: ფუნქციის სახელი. შემდეგ ტესტები: [არგუმენტები] => მოსალოდნელი (JSON).',x=>[x.fn,...(x.tests||[]).map(t=>JSON.stringify(t[0])+' => '+JSON.stringify(t[1]))].join('\n'),(s,x)=>{const L=lines(s);if(!L.length)throw 'მიუთითეთ ფუნქციის სახელი';x.fn=L[0];try{x.tests=L.slice(1).map(l=>{const [a,b]=l.split('=>');return [JSON.parse(a),JSON.parse(b)]})}catch(_){throw 'ტესტის ფორმატი: [1,2] => 3'}if(!x.tests.length)throw 'დაამატეთ მინიმუმ 1 ტესტი'}]
 };
-SPEC.essay=SPEC.short;
 let QE=null;
-function qEdit(id){
- const x=id?QS.find(y=>y.id===id):{type:'single',topic:topics()[0]||'',diff:2,pts:1,tags:[],text:'',expl:'',opts:['',''],ans:0};
- QE={id:id||null};let spec='';try{spec=SPEC[x.type][1](x)}catch(_){}
- modal(`<h2>${id?'კითხვის რედაქტირება':'ახალი კითხვა'}</h2>
- <div class="row"><label class="f">ტიპი<select id="qe-type" data-c="qe">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}"${k===x.type?' selected':''}>${v}</option>`).join('')}</select></label>
- <label class="f">თემა<input id="qe-topic" list="qe-tl" value="${esc(x.topic)}" data-c="qe"><datalist id="qe-tl">${topics().map(t=>`<option>${esc(t)}</option>`).join('')}</datalist></label></div>
- <div class="row"><label class="f">სირთულე<select id="qe-diff">${[1,2,3].map(d=>`<option value="${d}"${d===x.diff?' selected':''}>${DIFF[d]}</option>`).join('')}</select></label><label class="f">ქულა<input id="qe-pts" type="number" min="0.5" step="0.5" value="${x.pts}"></label><label class="f">თეგები<input id="qe-tags" value="${esc(x.tags.join(', '))}" placeholder="მძიმით"></label></div>
- <label class="f">კითხვის ტექსტი (ფორმულა: $x^2$)<textarea id="qe-text" data-c="qe">${esc(x.text)}</textarea></label>
- <label class="f">პარამეტრები და სწორი პასუხი<textarea id="qe-spec" data-c="qe" class="mono">${esc(spec)}</textarea></label>
- <p class="hint" id="qe-hint">${SPEC[x.type][0]}</p>
- <label class="f">ახსნა (სავარჯიშო რეჟიმში ჩანს)<input id="qe-expl" value="${esc(x.expl)}"></label>
- <h3>წინასწარი ნახვა</h3><div class="prev" id="qe-prev"></div><p class="err" id="qe-err"></p>
- <div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" data-a="qsave">შენახვა</button></div>`,true);
- qePrev();
+const QKIND=x=>x.type==='single'||x.type==='multi'?'closed':x.type;
+const KINDS={closed:'დახურული (ერთი ან რამდენიმე სწორი)',essay:'ღია: ვრცელი პასუხი',short:'ღია: მოკლე პასუხი',info:'ინსტრუქცია / საერთო ტექსტი (პასუხის გარეშე)',tf:TYPES.tf,match:TYPES.match,order:TYPES.order,cloze:TYPES.cloze,numeric:TYPES.numeric,hotspot:TYPES.hotspot,file:TYPES.file,code:TYPES.code};
+function qEdit(id,parent){
+ if(!FD.length){toast('ჯერ შექმენით ფოლდერი');return fEdit()}
+ const base={type:'single',folder:F.folder&&F.folder!=='none'?F.folder:FD[0].id,diff:2,pts:1,tags:[],text:'',expl:'',opts:['',''],ans:null,parent:null,gpos:0};
+ const pq=parent&&QS.find(y=>y.id===parent);
+ const x=id?QS.find(y=>y.id===id):pq?{...base,folder:pq.folder||base.folder,parent,gpos:QS.filter(y=>y.parent===parent).length+1}:base;
+ QE={id:id||null,kind:QKIND(x),opts:(x.opts&&x.opts.length?x.opts:['','']).slice(),ans:Array.isArray(x.ans)?x.ans.slice():x.ans==null?[]:[x.ans],x,hasKids:!!id&&QS.some(y=>y.parent===id)};
+ let spec='';try{if(SPEC[x.type])spec=SPEC[x.type][1](x)}catch(_){}QE.spec=spec;
+ modal(`<h2>${id?'კითხვის რედაქტირება':parent?'მიბმული კითხვა':'ახალი კითხვა'}</h2>
+ <div class="row"><label class="f">ფოლდერი<select id="qe-folder" data-c="qef">${FD.map(f=>`<option value="${f.id}"${f.id===x.folder?' selected':''}>${esc(f.name)}</option>`).join('')}${x.folder?'':'<option value="" selected>ფოლდერის გარეშე</option>'}</select></label>
+ <label class="f">ტიპი<select id="qe-type" data-c="qek">${Object.entries(KINDS).map(([k,v])=>`<option value="${k}"${k===QE.kind?' selected':''}>${v}</option>`).join('')}</select></label></div>
+ <div class="row" id="qe-meta"><label class="f">სირთულე<select id="qe-diff">${[1,2,3].map(d=>`<option value="${d}"${d===x.diff?' selected':''}>${DIFF[d]}</option>`).join('')}</select></label><label class="f" id="qe-pts-w">ქულა<input id="qe-pts" type="number" min="0.5" step="0.5" value="${x.pts||1}"></label><label class="f">თეგები<input id="qe-tags" value="${esc((x.tags||[]).join(', '))}" placeholder="მძიმით"></label></div>
+ <div class="row"><label class="f">მიბმულია ძირითად კითხვაზე<select id="qe-parent"${QE.hasKids?' disabled':''}>${qeParents(x.folder,x.parent)}</select></label><label class="f" style="max-width:9em">რიგი ჯგუფში<input id="qe-gpos" type="number" min="0" value="${x.gpos||0}"></label></div>
+ <p class="hint" style="margin-top:-6px">${QE.hasKids?'ამ კითხვას აქვს მიბმული კითხვები, ამიტომ თავად დამოუკიდებელია.':'მიბმული კითხვები ტესტში ყოველთვის ძირითადი კითხვის შემდეგ, მასთან ერთად ჩნდება, არევის დროსაც.'}</p>
+ <div class="f"><span>კითხვის ტექსტი</span>${rte('qe-text',x.text)}</div>
+ <div id="qe-body"></div>
+ <label class="f" id="qe-expl-w">ახსნა (სავარჯიშო რეჟიმში ჩანს)<input id="qe-expl" value="${esc(x.expl||'')}"></label>
+ <details style="margin-top:8px" id="qe-pv"><summary>წინასწარი ნახვა</summary><div class="prev" id="qe-prev"></div></details><p class="err" id="qe-err"></p>
+ <div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn" data-a="qprev">ნახვა</button><button class="btn pri" data-a="qsave">შენახვა</button></div>`,true);
+ qeBody();
+}
+function qeParents(fid,cur){
+ const cores=QS.filter(y=>!y.parent&&y.id!==QE?.id&&y.folder===fid);
+ return `<option value="">არა: დამოუკიდებელი კითხვა</option>${cores.map(y=>`<option value="${y.id}"${y.id===cur?' selected':''}>${y.type==='info'?'[ინსტრუქცია] ':''}${esc(plain(y.text).slice(0,70))}</option>`).join('')}`;
+}
+function qeBody(){
+ const k=QE.kind,w=$('#qe-body');
+ $('#qe-pts-w').style.display=k==='info'?'none':'';$('#qe-expl-w').style.display=k==='info'?'none':'';
+ if(k==='closed')w.innerHTML=`<div class="f"><span>პასუხის ვარიანტები</span><p class="hint" style="margin:0 0 6px">მონიშნეთ სწორი პასუხი. თუ რამდენიმეს მონიშნავთ, მონაწილე დაინახავს წარწერას „ამ კითხვას აქვს ერთზე მეტი სწორი პასუხი“. გამოკითხვისთვის არცერთი არ მონიშნოთ.</p>
+  <div id="qe-opts">${QE.opts.map((o,i)=>`<div class="optrow"><label class="chk" title="სწორი პასუხი"><input type="checkbox" class="qe-ok"${QE.ans.includes(i)?' checked':''}> სწორი</label>${rte('qe-o'+i,o,true)}<button class="btn sm bad" data-a="qodel" data-i="${i}" aria-label="ვარიანტის წაშლა">✕</button></div>`).join('')}</div>
+  <button class="btn sm" data-a="qoadd">+ ვარიანტი</button></div>`;
+ else if(k==='info')w.innerHTML='<p class="hint">ეს ბლოკი მონაწილეს ტექსტად ეჩვენება, პასუხის გარეშე. მასზე მიბმული კითხვები მის შემდეგ ერთად გამოჩნდება.</p>';
+ else if(k==='short'||k==='essay')w.innerHTML=`<label class="f">საკვანძო სიტყვები შემფასებლისთვის (მძიმით, არასავალდებულო)<input id="qe-kw" value="${esc((QE.x.kw||[]).join(', '))}"></label>`;
+ else w.innerHTML=`<label class="f">პარამეტრები და სწორი პასუხი<textarea id="qe-spec" class="mono">${esc(QE.x.type===k?QE.spec:'')}</textarea></label><p class="hint">${SPEC[k][0]}</p>`;
+}
+function qeSync(){
+ if(QE.kind!=='closed'||!$('#qe-opts'))return;
+ QE.opts=[...document.querySelectorAll('#qe-opts .optrow')].map((r,i)=>rteVal('qe-o'+i));
+ QE.ans=[...document.querySelectorAll('#qe-opts .qe-ok')].map((c,i)=>c.checked?i:-1).filter(i=>i>=0);
 }
 function qeRead(){
- const x={type:$('#qe-type').value,topic:$('#qe-topic').value.trim(),diff:+$('#qe-diff').value,pts:+$('#qe-pts').value||1,tags:$('#qe-tags').value.split(',').map(y=>y.trim()).filter(Boolean),text:$('#qe-text').value.trim(),expl:$('#qe-expl').value.trim()};
- if(!x.text)throw 'შეიყვანეთ კითხვის ტექსტი';if(!x.topic)throw 'მიუთითეთ თემა';
- SPEC[x.type][2]($('#qe-spec').value,x);return x;
+ qeSync();const k=QE.kind;
+ const x={type:k,folder:$('#qe-folder').value||null,diff:+$('#qe-diff').value,pts:+$('#qe-pts').value||1,tags:$('#qe-tags').value.split(',').map(y=>y.trim()).filter(Boolean),text:rteVal('qe-text'),expl:$('#qe-expl').value.trim(),parent:QE.hasKids?null:($('#qe-parent').value||null),gpos:+$('#qe-gpos').value||0};
+ x.topic=x.folder?fname(x.folder):'ზოგადი';
+ if(!x.text)throw 'შეიყვანეთ კითხვის ტექსტი';
+ if(k==='closed'){const opts=QE.opts,ok=QE.ans;if(opts.length<2||opts.some(o=>!o))throw 'შეავსეთ ყველა ვარიანტი (მინიმუმ 2)';x.opts=opts;if(ok.length>1){x.type='multi';x.ans=ok}else{x.type='single';x.ans=ok.length?ok[0]:null}}
+ else if(k==='short'||k==='essay')x.kw=($('#qe-kw')?.value||'').split(',').map(y=>y.trim()).filter(Boolean);
+ else if(k!=='info')SPEC[k][2]($('#qe-spec').value,x);
+ return x;
 }
-function qePrev(){$('#qe-hint').textContent=SPEC[$('#qe-type').value][0];try{const x=qeRead(),r=toRow(x);$('#qe-prev').innerHTML=renderQ({...r,id:'preview'},undefined,{pfx:'pv'});$('#qe-err').textContent=''}catch(e){$('#qe-prev').innerHTML='<p class="sub">შეავსეთ ველები, რომ ნახოთ კითხვა ისე, როგორც მონაწილე დაინახავს.</p>';$('#qe-err').textContent=typeof e==='string'?e:''}}
+function qePrev(){try{const x=qeRead(),r=toRow(x);$('#qe-prev').innerHTML=renderQ({...r,id:'preview'},undefined,{pfx:'pv',shuffle:false});$('#qe-err').textContent='';$('#qe-pv').open=true}catch(e){$('#qe-err').textContent=typeof e==='string'?e:'შეცდომა'}}
 async function qSave(){
  let x;try{x=qeRead()}catch(e){$('#qe-err').textContent=typeof e==='string'?e:'შეცდომა';return}
  const r=toRow(x);r.updated_by=ME.user.id;r.updated_at=new Date().toISOString();
@@ -486,69 +614,202 @@ async function qSave(){
   close();render();toast('კითხვა შენახულია');
  }catch(e){$('#qe-err').textContent=errText(e)}
 }
-const CSV_TPL='ტიპი;თემა;სირთულე;ქულა;ტექსტი;პარამეტრები\nsingle;მათემატიკა;1;1;რას უდრის $3^2$?;6|*9|12\nmulti;ინფორმატიკა;2;1;რომელია ოპერაციული სისტემა?;*Windows|Excel|*Linux\ntf;ზოგადი უნარები;1;1;დედამიწა მზის გარშემო ბრუნავს.;სწორია\nnumeric;მათემატიკა;2;1;რას უდრის 15% 200-დან?;30 ± 0\nmatch;ინფორმატიკა;2;1;შეუსაბამეთ;CPU = პროცესორი|RAM = მეხსიერება\norder;ზოგადი უნარები;2;1;დაალაგეთ ზრდადობით;1|5|10\ncloze;ზოგადი უნარები;1;1;მზე ამოდის [[აღმოსავლეთით|დასავლეთით]].;\nessay;ზოგადი უნარები;3;5;აღწერეთ თქვენი მიზნები.;მიზან, გეგმ';
+
+/* ---------- import: Word (.docx), PDF, Excel, plain text ---------- */
 let IMP=[];
-function parseCSV(txt){
- const out=[],errs=[];
- lines(txt).forEach((l,n)=>{const c=l.split(';');if(n===0&&/ტიპი|type/i.test(c[0]))return;
-  const x={type:(c[0]||'').trim(),topic:(c[1]||'').trim()||'ზოგადი',diff:Math.min(3,Math.max(1,+c[2]||2)),pts:+c[3]||1,text:(c[4]||'').trim(),tags:['იმპორტი'],expl:''};
-  try{if(!TYPES[x.type])throw `უცნობი ტიპი „${x.type}“`;if(!x.text)throw 'ცარიელი ტექსტი';SPEC[x.type][2]((c[5]||'').split('|').join('\n'),x);out.push(x)}catch(e){errs.push(`ხაზი ${n+1}: ${e}`)}});
- return {out,errs};
+const LIBS={mammoth:'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js',xlsx:'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',pdf:'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.min.mjs',pdfw:'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.worker.min.mjs'};
+const loadJS=src=>new Promise((res,rej)=>{if(document.querySelector(`script[src="${src}"]`))return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej('ბიბლიოთეკა ვერ ჩაიტვირთა. შეამოწმეთ ინტერნეტი.');document.head.append(s)});
+const IMP_HELP=`<p><b>Word, PDF ან ტექსტი.</b> თითო კითხვა იწყება ნომრით, ვარიანტები ასოთი. სწორ ვარიანტს წინ დაუწერეთ <b>*</b>, ან კითხვის ბოლოს დაწერეთ „პასუხი: ბ“. რამდენიმე სწორის შემთხვევაში: „პასუხი: ა, გ“. ვარიანტების გარეშე კითხვა ღია კითხვა იქნება.</p>
+<pre>1. რას უდრის 2+2?
+ა) 3
+*ბ) 4
+გ) 5
+ქულა: 2
+სირთულე: მარტივი
+
+ინსტრუქცია [2]: წაიკითხეთ ტექსტი და უპასუხეთ შემდეგ 2 კითხვას.
+2. ...
+3. ...</pre>
+<p>„ინსტრუქცია [N]:“ ქმნის საერთო ტექსტს, რომელსაც მომდევნო N კითხვა მიებმება. Word-ში ფორმატირება და სურათები ინახება. PDF-იდან მხოლოდ ტექსტი იკითხება. Word-ის დანომრილი სიებიც ამოიცნობა.</p>
+<p><b>Excel:</b> პირველ რიგში სვეტები: კითხვა, ა, ბ, გ, დ, ე, სწორი, ქულა, სირთულე. ჩამოტვირთეთ შაბლონი.</p>`;
+function impOpen(){
+ if(!FD.length){toast('ჯერ შექმენით ფოლდერი');return fEdit()}
+ IMP=[];modal(`<h2>კითხვების იმპორტი</h2>
+ <div class="row"><label class="f">ფოლდერი<select id="imp-folder">${FD.map(f=>`<option value="${f.id}"${f.id===F.folder?' selected':''}>${esc(f.name)}</option>`).join('')}</select></label><label class="f">ფაილი (.docx, .pdf, .xlsx)<input type="file" accept=".docx,.pdf,.xlsx,.xls,.csv,.txt" data-c="impf"></label></div>
+ <details><summary>როგორ უნდა იყოს ფაილი გამართული</summary><div class="hint imp-help">${IMP_HELP}</div></details>
+ <label class="f" style="margin-top:8px">ან ჩასვით ტექსტი<textarea id="imp-txt" data-c="imp" style="min-height:140px" placeholder="1. კითხვის ტექსტი&#10;ა) ვარიანტი&#10;*ბ) სწორი ვარიანტი"></textarea></label>
+ <div id="imp-res"></div>
+ <div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" id="imp-go" data-a="impgo" disabled>დამატება</button></div>`,true);
 }
-function parseGIFT(txt){
+const GE='აბგდევზთიკლმნოპ';
+const letterIdx=c=>{c=String(c||'').toLowerCase();if(/[a-z]/.test(c))return c.charCodeAt(0)-97;return GE.indexOf(c)};
+const QRE=/^\s*(\d{1,3})\s*[.)]\s*/,ORE=/^\s*(\*?)\s*([a-zA-Zა-ჰ])\s*[.)]\s+/,IRE=/^\s*(ინსტრუქცია|instruction)\s*(?:[\[(]\s*(\d+)\s*[\])])?\s*[:.]?\s*/i,
+ ARE=/^\s*(პასუხი|სწორი(?:\s+პასუხი)?|answer)\s*[:：]\s*(.+)$/i,PRE=/^\s*(ქულა|points?)\s*[:：]\s*([\d.,]+)/i,DRE=/^\s*(სირთულე|difficulty)\s*[:：]\s*(\S+)/i;
+function stripLead(html,re){
+ const d=document.createElement('div');d.innerHTML=html;const m=d.textContent.match(re);if(!m||m.index!==0)return html;
+ let left=m[0].length,n;const w=document.createTreeWalker(d,NodeFilter.SHOW_TEXT);
+ while(left>0&&(n=w.nextNode())){const L=n.nodeValue.length;if(L<=left){left-=L;n.nodeValue=''}else{n.nodeValue=n.nodeValue.slice(left);left=0}}
+ return d.innerHTML.trim();
+}
+const diffOf=v=>{v=String(v).toLowerCase();return /^(1|მარტ|easy)/.test(v)?1:/^(3|რთ|hard)/.test(v)?3:2};
+const ansIdx=(s,n)=>[...new Set(String(s).split(/[,\s;]+/).filter(Boolean).map(c=>/^\d+$/.test(c)?+c-1:letterIdx(c[0])).filter(i=>i>=0&&i<n))];
+function parseLines(L){
+ const hasNum=L.some(l=>!l.depth&&QRE.test(l.text)),out=[],errs=[];let cur=null,grp=null,last=null;
+ const pushQ=x=>{if(grp&&(grp.left==null||grp.left>0)){grp.item.children.push(x);if(grp.left!=null&&--grp.left===0)grp=null}else out.push(x)};
+ for(const l of L){
+  const t=(l.text||'').trim();if(!t&&!/<img|<table/i.test(l.html))continue;
+  if(/^[-–—_]{3,}$/.test(t)){grp=null;cur=null;continue}
+  let m;
+  if(m=t.match(IRE)){cur={kind:'info',text:stripLead(l.html,IRE),children:[]};out.push(cur);grp={item:cur,left:m[2]?+m[2]:null};last='i';continue}
+  if(cur&&cur.kind==='q'){
+   if(m=t.match(ARE)){cur.answerLine=m[2];continue}
+   if(m=t.match(PRE)){cur.pts=+m[2].replace(',','.');continue}
+   if(m=t.match(DRE)){cur.diff=diffOf(m[2]);continue}
+  }
+  const isQ=hasNum?(!l.depth&&QRE.test(t)):(l.depth===1||(!l.depth&&QRE.test(t)));
+  const isO=!isQ&&cur&&cur.kind==='q'&&(ORE.test(t)||(hasNum?l.depth>=1:l.depth>=2));
+  if(isQ){cur={kind:'q',text:QRE.test(t)?stripLead(l.html,QRE):l.html,opts:[],ans:[]};pushQ(cur);last='q';continue}
+  if(isO){let h=ORE.test(t)?stripLead(l.html,ORE):l.html,ok=/^\s*\*/.test(t);if(toText(h).trim().startsWith('*')){ok=true;h=stripLead(h,/^\s*\*\s*/)}
+   if(ok)cur.ans.push(cur.opts.length);cur.opts.push(h);last='o';continue}
+  if(!cur){errs.push('გამოტოვებულია ტექსტი პირველ კითხვამდე: '+t.slice(0,50));continue}
+  if(last==='o')cur.opts[cur.opts.length-1]+='<br>'+l.html;else cur.text+=(l.block?'':'<br>')+l.html;
+ }
+ const fin=x=>{
+  if(x.kind==='info')return {type:'info',text:x.text,diff:2,pts:0,tags:['იმპორტი'],expl:'',children:x.children.map(fin).filter(Boolean)};
+  if(x.answerLine&&x.opts.length){const ids=ansIdx(x.answerLine,x.opts.length);if(ids.length)x.ans=ids}
+  const r={text:x.text,diff:x.diff||2,pts:x.pts||1,tags:['იმპორტი'],expl:''};
+  if(!x.opts.length){r.type='essay';r.kw=[]}
+  else if(x.opts.length<2){errs.push('მხოლოდ ერთი ვარიანტი: '+plain(x.text).slice(0,50));return null}
+  else{r.opts=x.opts;const a=[...new Set(x.ans)];if(a.length>1){r.type='multi';r.ans=a}else{r.type='single';r.ans=a.length?a[0]:null}}
+  return r};
+ return {out:out.map(fin).filter(Boolean),errs};
+}
+const textLines=t=>String(t).split(/\r?\n/).map(s=>({html:esc(s),text:s,depth:0}));
+async function docxLines(buf){
+ await loadJS(LIBS.mammoth);const r=await mammoth.convertToHtml({arrayBuffer:buf});
+ const d=new DOMParser().parseFromString(r.value,'text/html'),L=[];
+ const walk=(kids,depth)=>{for(const c of kids){const tag=c.tagName;
+  if(tag==='OL'||tag==='UL'){for(const li of c.children){if(li.tagName!=='LI')continue;const sub=[...li.children].filter(x=>x.tagName==='OL'||x.tagName==='UL');sub.forEach(x=>x.remove());L.push({html:li.innerHTML,text:li.textContent,depth:depth+1});walk(sub,depth+1)}}
+  else if(tag==='TABLE')L.push({html:c.outerHTML,text:c.textContent||' ',depth:0,block:true});
+  else L.push({html:c.innerHTML,text:c.textContent,depth:0})}};
+ walk([...d.body.children],0);return L;
+}
+async function pdfLines(buf){
+ const pdf=await import(LIBS.pdf);pdf.GlobalWorkerOptions.workerSrc=LIBS.pdfw;
+ const doc=await pdf.getDocument({data:buf}).promise,L=[];
+ for(let p=1;p<=doc.numPages;p++){const tc=await (await doc.getPage(p)).getTextContent(),rows=[];
+  for(const it of tc.items){if(!('str' in it)||!it.str)continue;const y=Math.round(it.transform[5]);let r=rows.find(r=>Math.abs(r.y-y)<=3);if(!r)rows.push(r={y,parts:[]});r.parts.push({x:it.transform[4],w:it.width||0,s:it.str})}
+  rows.sort((a,b)=>b.y-a.y).forEach(r=>{let t='',end=null;for(const x of r.parts.sort((a,b)=>a.x-b.x)){if(end!=null&&x.x-end>1.5&&!t.endsWith(' '))t+=' ';t+=x.s;end=x.x+x.w}t=t.replace(/\s+/g,' ').trim();if(t)L.push({html:esc(t),text:t,depth:0})})}
+ return L;
+}
+async function xlsxItems(buf){
+ await loadJS(LIBS.xlsx);const wb=XLSX.read(buf),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});
+ if(!rows.length)return {out:[],errs:['ფაილი ცარიელია']};
+ const H=rows[0].map(h=>String(h).trim().toLowerCase()),col=re=>H.findIndex(h=>re.test(h));
+ const cQ=col(/კითხვ|question|ტექსტ/),cA=col(/^(სწორი|correct|პასუხი|answer)/),cP=col(/ქულ|point/),cD=col(/სირთ|diff/);
+ const cO=H.map((h,i)=>i!==cA&&/^([ა-ჰ]|[a-h]|ვარიანტი\s*\d+|option\s*\d+)$/.test(h)?i:-1).filter(i=>i>=0);
+ if(cQ<0)return {out:[],errs:['პირველ რიგში ვერ მოიძებნა სვეტი „კითხვა“. გამოიყენეთ შაბლონი.']};
  const out=[],errs=[];
- String(txt).split(/\n\s*\n/).map(b=>b.trim()).filter(b=>b&&!b.startsWith('//')).forEach((b,n)=>{
-  const m=b.match(/^(?:::(.*?)::)?([\s\S]*?)\{([\s\S]*)\}\s*$/);if(!m){errs.push(`ბლოკი ${n+1}: {…} ვერ მოიძებნა`);return}
-  const body=m[3].trim(),x={topic:'GIFT იმპორტი',diff:2,pts:1,text:m[2].trim(),tags:['GIFT'],expl:''};
-  if(/^(T|TRUE|F|FALSE)$/i.test(body)){x.type='tf';x.ans=/^T/i.test(body)}
-  else if(body.startsWith('#')){x.type='numeric';const [a,t]=body.slice(1).split(':');x.ans=+a;x.tol=+t||0}
-  else{const parts=body.match(/[=~][^=~]+/g)||[];x.opts=parts.map(p=>p.slice(1).trim());const c=parts.map((p,i)=>p[0]==='='?i:-1).filter(i=>i>=0);
-   if(parts.some(p=>p.includes('->'))){x.type='match';x.pairs=x.opts.map(o=>o.split('->').map(y=>y.trim()))}else if(c.length>1){x.type='multi';x.ans=c}else{x.type='single';x.ans=c[0]??0}}
+ rows.slice(1).forEach((r,n)=>{const qt=String(r[cQ]??'').trim();if(!qt)return;const opts=cO.map(i=>String(r[i]??'').trim()).filter(Boolean);
+  const x={text:esc(qt).replace(/\n/g,'<br>'),diff:cD>=0&&r[cD]!==''?diffOf(r[cD]):2,pts:cP>=0?+String(r[cP]).replace(',','.')||1:1,tags:['იმპორტი'],expl:''};
+  if(!opts.length){x.type='essay';x.kw=[]}
+  else if(opts.length<2){errs.push(`რიგი ${n+2}: საჭიროა მინიმუმ 2 ვარიანტი`);return}
+  else{x.opts=opts.map(o=>esc(o));const a=cA>=0?ansIdx(r[cA],opts.length):[];if(a.length>1){x.type='multi';x.ans=a}else{x.type='single';x.ans=a.length?a[0]:null}}
   out.push(x)});
  return {out,errs};
 }
-function impPrev(){
- const r=($('#imp-fmt').value==='gift'?parseGIFT:parseCSV)($('#imp-txt').value);IMP=r.out;
- $('#imp-res').innerHTML=`<p><b>${r.out.length}</b> კითხვა მზადაა${r.errs.length?`, <span class="err">${r.errs.length} შეცდომა</span>`:''}</p>${r.errs.map(e=>`<div class="err">${esc(e)}</div>`).join('')}${r.out.slice(0,4).map(x=>`<div class="ev"><span>${tex(plain(x.text))}</span><span class="chip">${TYPES[x.type]}</span></div>`).join('')}`;
- $('#imp-go').disabled=!r.out.length;
+async function impFile(f){
+ const res=$('#imp-res');res.innerHTML='<p class="sub"><span class="spin"></span> ფაილი მუშავდება…</p>';
+ try{const buf=await f.arrayBuffer();let r;
+  if(/\.docx$/i.test(f.name))r=parseLines(await docxLines(buf));
+  else if(/\.pdf$/i.test(f.name))r=parseLines(await pdfLines(buf));
+  else if(/\.(xlsx|xls|csv)$/i.test(f.name))r=await xlsxItems(buf);
+  else if(/\.txt$/i.test(f.name))r=parseLines(textLines(new TextDecoder().decode(buf)));
+  else throw 'ეს ფორმატი არ არის მხარდაჭერილი. ძველი .doc ფაილი Word-ში შეინახეთ .docx ფორმატით.';
+  impShow(r);
+ }catch(e){res.innerHTML=`<p class="err">${esc(typeof e==='string'?e:'ფაილი ვერ წაიკითხა: '+(e?.message||e))}</p>`;$('#imp-go').disabled=true}
+}
+const impRow=(x,child)=>`<div class="ev${child?' child':''}"><span>${esc(plain(x.text).slice(0,120))||'[სურათი]'}${x.opts?` <span class="sub">(${x.opts.length} ვარიანტი${x.type==='multi'?', რამდენიმე სწორი':x.ans==null?', სწორი არ არის მონიშნული':''})</span>`:''}</span><span class="chip">${x.type==='info'?'ინსტრუქცია':x.opts?'დახურული':'ღია'}${x.type!=='info'?' · '+x.pts+' ქ.':''}</span></div>`;
+function impShow(r){
+ IMP=r.out;const n=r.out.reduce((s,x)=>s+1+(x.children?.length||0),0);
+ $('#imp-res').innerHTML=`<p style="margin-top:10px"><b>${n}</b> ჩანაწერი მზადაა დასამატებლად${r.errs.length?`, <span class="err">${r.errs.length} შენიშვნა</span>`:''}</p>${r.errs.slice(0,8).map(e=>`<div class="err">${esc(e)}</div>`).join('')}
+ <div class="imp-list">${r.out.slice(0,40).map(x=>impRow(x)+(x.children||[]).map(c=>impRow(c,true)).join('')).join('')}</div>${r.out.length>40?`<p class="hint">… და კიდევ ${r.out.length-40}</p>`:''}`;
+ $('#imp-go').disabled=!n;
+}
+function impPrev(){const t=$('#imp-txt').value;if(t.trim())impShow(parseLines(textLines(t)));else{$('#imp-res').innerHTML='';$('#imp-go').disabled=true}}
+async function impGo(){
+ const fid=$('#imp-folder').value,topic=fname(fid);let n=0,batch=[];$('#imp-go').disabled=true;
+ const row=(x,extra={})=>({...toRow({...x,folder:fid,topic,...extra}),updated_by:ME.user.id});
+ const flush=async()=>{if(batch.length){await q(sb.from('questions').insert(batch));n+=batch.length;batch=[]}};
+ try{
+  for(const x of IMP){
+   if(x.children?.length){await flush();const core=await q(sb.from('questions').insert(row(x)).select('id').single());n++;
+    await q(sb.from('questions').insert(x.children.map((c,i)=>row(c,{parent:core.id,gpos:i+1}))));n+=x.children.length}
+   else{batch.push(row(x));if(batch.length>=50)await flush()}
+  }
+  await flush();await audit(`იმპორტირდა ${n} კითხვა ფოლდერში „${topic}“`);F.folder=fid;store.set('tp-folder',fid);close();render();toast(n+' კითხვა დაემატა');
+ }catch(e){fail(e);$('#imp-go').disabled=false;if(n){toast(`${n} უკვე დაემატა, დანარჩენი ვერა`);render()}}
+}
+async function xlsTemplate(){
+ try{await loadJS(LIBS.xlsx)}catch(e){return toast(e)}
+ const ws=XLSX.utils.aoa_to_sheet([['კითხვა','ა','ბ','გ','დ','ე','სწორი','ქულა','სირთულე'],['რას უდრის 2+2?','3','4','5','','','ბ',1,'საშუალო'],['რომელი რიცხვებია ლუწი?','1','2','3','4','','ბ, დ',2,'მარტივი'],['აღწერეთ თქვენი გამოცდილება (ღია კითხვა)','','','','','','',5,'რთული']]);
+ ws['!cols']=[{wch:50},{wch:14},{wch:14},{wch:14},{wch:14},{wch:14},{wch:10},{wch:8},{wch:12}];
+ const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'კითხვები');XLSX.writeFile(wb,'questions-template.xlsx');
 }
 async function audit(action){try{await sb.from('audit_log').insert({actor:ME.user.id,actor_label:ME.name||ME.user.email,action})}catch(_){}}
 
 /* ================= STAFF: tests ================= */
 let TS=[];
+const ruleUnits=r=>QS.filter(x=>!x.parent&&x.folder===r.folder&&(!+r.diff||x.diff===+r.diff||(x.type==='info'&&QS.some(k=>k.parent===x.id&&k.diff===+r.diff))));
+const unitSize=x=>(x.type==='info'?0:1)+QS.filter(k=>k.parent===x.id).length;
+function rulePool(r){
+ if(!r.folder){const a=QS.filter(x=>x.topic===r.topic&&!x.parent);return {ok:a.length>=r.count,n:r.count,label:`${r.count} — თემა „${esc(r.topic)}“`,avail:a.length}}
+ const u=ruleUnits(r),take=+r.count?Math.min(+r.count,u.length):u.length,n=u.slice(0,take).reduce((s,x)=>s+unitSize(x),0);
+ return {ok:u.length>=Math.max(1,+r.count||0),n,label:`${+r.count?r.count:'ყველა'} — ${esc(fname(r.folder))}${+r.diff?', მხოლოდ '+DIFF[r.diff].toLowerCase():''}${r.random===false?', ბანკის რიგით':', შემთხვევით'}`,avail:u.length};
+}
 async function vTests(){
  [TS]=await Promise.all([q(sb.from('tests').select('*').order('updated_at',{ascending:false})),loadQs()]);
- const pool=r=>{const a=QS.filter(x=>x.topic===r.topic);return {all:a.length,hard:a.filter(x=>x.diff===3).length,need:Math.round(r.count*r.hardPct/100)}};
- return `<div class="head"><div><h1>ტესტები</h1><p class="sub">აწყობა ბანკიდან წესებით · ავტორი → რეცენზენტი (სუპერადმინი) → გამოქვეყნება</p></div><div class="acts"><button class="btn pri" data-a="tedit">ახალი ტესტი</button></div></div>
- ${TS.length?`<div class="grid3">${TS.map(t=>{const tot=t.rules.reduce((m,r)=>m+r.count,0),short=t.rules.some(r=>{const p=pool(r);return p.all<r.count});
+ return `<div class="head"><div><h1>ტესტები</h1><p class="sub">კითხვები ფოლდერებიდან · ავტორი → რეცენზენტი (სუპერადმინი) → გამოქვეყნება</p></div><div class="acts"><button class="btn pri" data-a="tedit">ახალი ტესტი</button></div></div>
+ ${TS.length?`<div class="grid3">${TS.map(t=>{const P_=t.rules.map(rulePool),tot=P_.reduce((m,p)=>m+p.n,0),short=P_.some(p=>!p.ok);
   const flow=t.status==='draft'?`<button class="btn sm" data-a="tstat" data-id="${t.id}" data-s="review">რეცენზიაზე გაგზავნა</button>`:t.status==='review'?(ME.role==='admin'?`<button class="btn sm pri" data-a="tstat" data-id="${t.id}" data-s="published">დამტკიცება</button><button class="btn sm" data-a="tstat" data-id="${t.id}" data-s="draft">დაბრუნება</button>`:'<span class="sub">ელოდება რეცენზენტს</span>'):`<button class="btn sm" data-a="tstat" data-id="${t.id}" data-s="draft">პროექტად დაბრუნება</button>`;
-  return `<article class="panel"><div class="qmeta"><span class="chip ${t.status==='published'?'ok':t.status==='review'?'warn':''}">${STAT[t.status]}</span><span class="chip">${MODES[t.mode]}</span></div><h2 style="margin-top:8px">${esc(t.name)}</h2>
-  <p class="sub">${tot} კითხვა · ${t.mode==='section'?t.rules.length+' სექცია × '+t.section_min+' წთ':t.time_limit_min?t.time_limit_min+' წთ':'დროის გარეშე'} · ზღვარი ${t.pass_pct}%${+t.negative_ratio?' · უარყოფითი ქულა':''}</p>
-  <ul class="chk-list" style="margin:8px 0 12px">${t.rules.map(r=>{const p=pool(r);return `<li><b>${p.all>=r.count&&p.hard>=p.need?'✓':'!'}</b><span>${r.count} — ${esc(r.topic)}${r.hardPct?`, ${r.hardPct}% რთული`:''} <span class="sub">(ბანკში ${p.all}, რთული ${p.hard})</span></span></li>`}).join('')}</ul>
-  ${short?'<p class="err">ბანკში კითხვები არ ჰყოფნის წესს</p>':''}
+  return `<article class="panel"><div class="qmeta"><span class="chip ${t.status==='published'?'ok':t.status==='review'?'warn':''}">${STAT[t.status]}</span><span class="chip">${MODES[t.mode]}</span>${t.instruction?'<span class="chip">ინსტრუქცია</span>':''}${t.exit_code?'<span class="chip">გასვლის კოდი</span>':''}</div><h2 style="margin-top:8px">${esc(t.name)}</h2>
+  <p class="sub">≈${tot} კითხვა · ${t.mode==='section'?t.rules.length+' სექცია × '+t.section_min+' წთ':t.time_limit_min?t.time_limit_min+' წთ':'დროის გარეშე'} · ზღვარი ${t.pass_pct}%${+t.negative_ratio?' · უარყოფითი ქულა':''}</p>
+  <ul class="chk-list" style="margin:8px 0 12px">${P_.map(p=>`<li><b>${p.ok?'✓':'!'}</b><span>${p.label} <span class="sub">(ბანკში ${p.avail})</span></span></li>`).join('')}</ul>
+  ${short?'<p class="err">ფოლდერში კითხვები არ ჰყოფნის წესს</p>':''}
   <div class="acts"><button class="btn sm" data-a="tedit" data-id="${t.id}">რედაქტირება</button>${flow}</div></article>`}).join('')}</div>`:'<div class="empty">ტესტი ჯერ არ არის. შექმენით პირველი.</div>'}`;
 }
+function ruleRow(r){
+ return `<div class="row rule" data-rule${r.folder?'':` data-topic="${esc(r.topic||'')}"`}><label class="f">ფოლდერი<select class="ru-f">${r.folder?'':`<option value="" selected>ძველი წესი: თემა „${esc(r.topic||'')}“</option>`}${FD.map(f=>`<option value="${f.id}"${f.id===r.folder?' selected':''}>${esc(f.name)} (${ruleUnits({folder:f.id,diff:0}).length})</option>`).join('')}</select></label>
+ <label class="f">სირთულე<select class="ru-d"><option value="0">ყველა</option>${[1,2,3].map(d=>`<option value="${d}"${+r.diff===d||(!r.folder&&r.hardPct===100&&d===3)?' selected':''}>მხოლოდ ${DIFF[d].toLowerCase()}</option>`).join('')}</select></label>
+ <label class="f" style="max-width:9em">რაოდენობა<input class="ru-c" type="number" min="0" value="${r.count??0}" title="0 = ყველა"></label>
+ <label class="chk" style="align-self:end;margin-bottom:12px"><input type="checkbox" class="ru-r"${r.random!==false?' checked':''}> შემთხვევით</label>
+ <button class="btn sm bad" data-a="rdel" aria-label="წესის წაშლა" style="align-self:end;margin-bottom:10px">✕</button></div>`;
+}
 function tEdit(id){
- const t=id?TS.find(x=>x.id===id):{name:'',mode:'exam',time_limit_min:30,section_min:5,rules:[{topic:topics()[0]||'',count:5,hardPct:20}],shuffle_questions:true,shuffle_options:true,negative_ratio:0,pass_pct:60,max_attempts:1,weights:{...W0},threshold_yellow:30,threshold_red:70};
- const rr=r=>`<div class="row" data-rule><label class="f">თემა<select class="ru-t">${[...new Set([...topics(),r.topic])].filter(Boolean).map(x=>`<option${x===r.topic?' selected':''}>${esc(x)}</option>`).join('')}</select></label><label class="f">რაოდენობა<input class="ru-c" type="number" min="1" value="${r.count}"></label><label class="f">რთული %<input class="ru-h" type="number" min="0" max="100" value="${r.hardPct}"></label><button class="btn sm bad" data-a="rdel" aria-label="წესის წაშლა">✕</button></div>`;
+ if(!FD.length){toast('ჯერ შექმენით ფოლდერი კითხვების ბანკში');return}
+ const t=id?TS.find(x=>x.id===id):{name:'',mode:'exam',time_limit_min:30,section_min:5,rules:[{folder:F.folder&&F.folder!=='none'?F.folder:FD[0].id,count:10,diff:0,random:true}],shuffle_questions:true,shuffle_options:true,negative_ratio:0,pass_pct:60,max_attempts:1,weights:{...W0},threshold_yellow:30,threshold_red:70,instruction:'',exit_code:''};
  modal(`<h2>${id?'ტესტის პარამეტრები':'ახალი ტესტი'}</h2><input type="hidden" id="te-id" value="${esc(id||'')}">
  <label class="f">სახელი<input id="te-name" value="${esc(t.name)}" placeholder="მაგ. საბოლოო გამოცდა"></label>
  <div class="row"><label class="f">რეჟიმი<select id="te-mode">${Object.entries(MODES).map(([k,v])=>`<option value="${k}"${k===t.mode?' selected':''}>${v}</option>`).join('')}</select></label><label class="f">საერთო დრო (წთ, 0 = გარეშე)<input id="te-time" type="number" min="0" value="${t.time_limit_min}"></label><label class="f">სექციის დრო (წთ)<input id="te-sec" type="number" min="1" value="${t.section_min}"></label></div>
- <h3>აწყობის წესები</h3><p class="hint">სექციურ რეჟიმში თითო წესი ერთი სექციაა. ადაპტიურში — ჯამი არის კითხვების რაოდენობა.</p><div id="te-rules">${t.rules.map(rr).join('')}</div><button class="btn sm" data-a="radd">+ წესი</button>
+ <div class="f"><span>მთავარი ინსტრუქცია</span><p class="hint" style="margin:0 0 6px">მონაწილე ტესტის დაწყებამდე კითხულობს და ეთანხმება („ვეთანხმები“).</p>${rte('te-instr',t.instruction||'')}</div>
+ <h3 style="margin-top:14px">კითხვები ფოლდერებიდან</h3><p class="hint">რაოდენობა 0 = ფოლდერის ყველა კითხვა. „შემთხვევით“ მონიშნული: კითხვები შემთხვევით შეირჩევა; მოუნიშნავი: ბანკის რიგით. მიბმული კითხვები ყოველთვის ძირითადთან ერთად მოდის და რაოდენობაში ერთ ერთეულად ითვლება. სექციურ რეჟიმში თითო ხაზი ერთი სექციაა.</p>
+ <div id="te-rules">${t.rules.map(ruleRow).join('')}</div><button class="btn sm" data-a="radd">+ ფოლდერი</button>
  <h3 style="margin-top:16px">წესები ტესტზე</h3>
- <div class="row"><label class="chk"><input type="checkbox" id="te-sq"${t.shuffle_questions?' checked':''}> კითხვების შემთხვევითი რიგი</label><label class="chk"><input type="checkbox" id="te-so"${t.shuffle_options?' checked':''}> პასუხების შემთხვევითი რიგი</label><label class="chk"><input type="checkbox" id="te-neg"${+t.negative_ratio?' checked':''}> უარყოფითი ქულა (−25%)</label></div>
- <div class="row"><label class="f">გამსვლელი ზღვარი %<input id="te-pass" type="number" min="0" max="100" value="${t.pass_pct}"></label><label class="f">მცდელობები (0 = შეუზღუდავი)<input id="te-att" type="number" min="0" value="${t.max_attempts}"></label></div>
+ <div class="row"><label class="chk"><input type="checkbox" id="te-sq"${t.shuffle_questions?' checked':''}> კითხვების არევა (ჯგუფები ერთად რჩება)</label><label class="chk"><input type="checkbox" id="te-so"${t.shuffle_options?' checked':''}> პასუხების არევა</label><label class="chk"><input type="checkbox" id="te-neg"${+t.negative_ratio?' checked':''}> უარყოფითი ქულა (−25%)</label></div>
+ <div class="row"><label class="f">გამსვლელი ზღვარი %<input id="te-pass" type="number" min="0" max="100" value="${t.pass_pct}"></label><label class="f">მცდელობები (0 = შეუზღუდავი)<input id="te-att" type="number" min="0" value="${t.max_attempts}"></label><label class="f">სრული ეკრანიდან გასვლის კოდი<input id="te-exit" value="${esc(t.exit_code||'')}" placeholder="მაგ. 4821" autocomplete="off"></label></div>
+ <p class="hint">საგამოცდო რეჟიმში სრული ეკრანიდან გასვლისას ტესტი იბლოკება. გაგრძელება შესაძლებელია სრულ ეკრანზე დაბრუნებით ან ამ კოდით, რომელსაც ადმინი ეუბნება მონაწილეს. ყოველი გასვლა ფიქსირდება.</p>
  <h3 style="margin-top:8px">რისკის წონები და ზღვრები</h3><p class="hint">თითო სიგნალი ამ წონით ემატება რისკის ქულას (0–100)</p>
  <div class="row">${Object.keys(W0).map(k=>`<label class="f">${SIG[k]}<input type="number" min="0" max="100" id="te-w-${k}" value="${t.weights[k]??W0[k]}"></label>`).join('')}</div>
  <div class="row"><label class="f">ყვითელი ზღვარი<input id="te-ty" type="number" value="${t.threshold_yellow}"></label><label class="f">წითელი ზღვარი<input id="te-tr" type="number" value="${t.threshold_red}"></label></div>
  <p class="err" id="te-err"></p><div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" data-a="tsave">შენახვა</button></div>`,true);
- $('#te-rules').dataset.tpl=rr({topic:topics()[0]||'',count:3,hardPct:0});
+ $('#te-rules').dataset.tpl=ruleRow({folder:FD[0].id,count:5,diff:0,random:true});
 }
 async function tSave(){
  const id=$('#te-id').value,name=$('#te-name').value.trim();if(!name){$('#te-err').textContent='შეიყვანეთ სახელი';return}
- const rules=[...document.querySelectorAll('#te-rules [data-rule]')].map(r=>({topic:r.querySelector('.ru-t').value,count:Math.max(1,+r.querySelector('.ru-c').value||1),hardPct:Math.min(100,Math.max(0,+r.querySelector('.ru-h').value||0))}));
- if(!rules.length||rules.some(r=>!r.topic)){$('#te-err').textContent='დაამატეთ წესი თემით (ჯერ კითხვები ბანკში)';return}
- const t={name,mode:$('#te-mode').value,time_limit_min:+$('#te-time').value||0,section_min:+$('#te-sec').value||5,rules,shuffle_questions:$('#te-sq').checked,shuffle_options:$('#te-so').checked,negative_ratio:$('#te-neg').checked?0.25:0,pass_pct:+$('#te-pass').value||0,max_attempts:+$('#te-att').value||0,weights:Object.fromEntries(Object.keys(W0).map(k=>[k,+$('#te-w-'+k).value||0])),threshold_yellow:+$('#te-ty').value||30,threshold_red:+$('#te-tr').value||70,updated_at:new Date().toISOString()};
+ const rules=[...document.querySelectorAll('#te-rules [data-rule]')].map(r=>{const f=r.querySelector('.ru-f').value,c=Math.max(0,+r.querySelector('.ru-c').value||0),d=+r.querySelector('.ru-d').value||0;
+  return f?{folder:f,count:c,diff:d,random:r.querySelector('.ru-r').checked}:{topic:r.dataset.topic,count:Math.max(1,c),hardPct:d===3?100:0}});
+ if(!rules.length){$('#te-err').textContent='დაამატეთ მინიმუმ ერთი ფოლდერი';return}
+ const t={name,mode:$('#te-mode').value,time_limit_min:+$('#te-time').value||0,section_min:+$('#te-sec').value||5,rules,instruction:rteVal('te-instr'),exit_code:$('#te-exit').value.trim()||null,shuffle_questions:$('#te-sq').checked,shuffle_options:$('#te-so').checked,negative_ratio:$('#te-neg').checked?0.25:0,pass_pct:+$('#te-pass').value||0,max_attempts:+$('#te-att').value||0,weights:Object.fromEntries(Object.keys(W0).map(k=>[k,+$('#te-w-'+k).value||0])),threshold_yellow:+$('#te-ty').value||30,threshold_red:+$('#te-tr').value||70,updated_at:new Date().toISOString()};
  try{if(id)await q(sb.from('tests').update(t).eq('id',id));else await q(sb.from('tests').insert({...t,created_by:ME.user.id}));await audit(`ტესტი „${name}“ ${id?'განახლდა':'შეიქმნა'}`);close();render()}catch(e){$('#te-err').textContent=errText(e)}
 }
 
@@ -744,6 +1005,7 @@ const ACT={
  capdoc:()=>{const f=frame(640);if(f){P.caps.doc=f;render();setTimeout(attachVideo,50)}},
  xstart:()=>{try{P.mic?.ac.resume()}catch(_){}startAttempt()},
  fs:async()=>{try{await document.documentElement.requestFullscreen()}catch(_){}render()},
+ xunlock:async()=>{const v=($('#xunl')?.value||'').trim();if(!v)return;try{const ok=await rpc('participant_unlock',{p_token:P.token,p_code:v});if(ok){P.st.unlocked=true;toast('ტესტი განიბლოკა');render()}else toast('კოდი არასწორია')}catch(e){fail(e)}},
  xgo:d=>goTo(+d.i),
  xnext:()=>{const idx=visibleIdx(),p=idx.indexOf(P.cur);if(p<idx.length-1)goTo(idx[p+1])},
  xprev:()=>{const idx=visibleIdx(),p=idx.indexOf(P.cur);if(p>0)goTo(idx[p-1])},
@@ -751,7 +1013,7 @@ const ACT={
  xcheck:async()=>{const qq=P.qc[P.cur];try{await flush();P.fb[qq.id]=await rpc('participant_check',{p_token:P.token,p_question:qq.id});render()}catch(e){fail(e)}},
  xadnext:async()=>{try{await flush();await rpc('participant_adaptive_next',{p_token:P.token});await loadState();await loadQ(P.cur);render()}catch(e){fail(e)}},
  xsecnext:()=>ask('შემდეგ სექციაზე გადასვლა','ამ სექციაში დაბრუნება ვეღარ მოხერხდება.','გადასვლა',async()=>{try{await flush();await rpc('participant_next_section',{p_token:P.token});P.qc={};await loadState();await loadQ(P.cur);render()}catch(e){fail(e)}}),
- xsubmit:()=>{const un=P.st.question_ids.filter(id=>!P.answered.has(id)).length;ask('ტესტის დასრულება',`${un&&P.st.mode!=='adaptive'?`პასუხგაუცემელია ${un} კითხვა. `:''}დასრულების შემდეგ პასუხებს ვეღარ შეცვლით.`,'დასრულება',()=>finish())},
+ xsubmit:()=>{const inf=new Set(P.st.info_ids||[]);const un=P.st.question_ids.filter(id=>!inf.has(id)&&!P.answered.has(id)).length;ask('ტესტის დასრულება',`${un&&P.st.mode!=='adaptive'?`პასუხგაუცემელია ${un} კითხვა. `:''}დასრულების შემდეგ პასუხებს ვეღარ შეცვლით.`,'დასრულება',()=>finish())},
  xchat:chatModal,
  xcsend:async()=>{const v=$('#xc-in').value.trim();if(!v)return;try{await rpc('participant_chat',{p_token:P.token,p_body:v});await loadState();chatModal()}catch(e){fail(e)}},
  wok:async()=>{try{await rpc('participant_ack_warning',{p_token:P.token});P.st.warning=null;render()}catch(e){fail(e)}},
@@ -762,11 +1024,13 @@ const ACT={
  qedit:d=>qEdit(d.id),qsave:qSave,
  qhist:async d=>{const x=QS.find(y=>y.id===d.id);const h=await q(sb.from('question_history').select('*').eq('question_id',d.id).order('version',{ascending:false})).catch(()=>[]);modal(`<h2>ცვლილებების ისტორია</h2><p class="sub">მიმდინარე: ვერსია ${x.version} · ${fmt(x.row.updated_at)}</p>${h.map(v=>`<div class="ev"><span><b>ვერსია ${v.version}</b><br><span class="sub">${tex(plain(v.snapshot.body))}</span></span><time>${fmt(v.changed_at)}</time></div>`).join('')||'<p class="sub">წინა ვერსიები არ არის</p>'}<div class="foot"><button class="btn" data-a="close">დახურვა</button></div>`)},
  qdel:async d=>{try{await q(sb.from('questions').update({archived:true}).eq('id',d.id));await audit('კითხვა გადავიდა არქივში');render();toast('კითხვა არქივშია',async()=>{await sb.from('questions').update({archived:false}).eq('id',d.id);render()})}catch(e){fail(e)}},
- tpl:()=>download('questions-template.csv',CSV_TPL),
- import:()=>{modal(`<h2>კითხვების იმპორტი</h2><div class="row"><label class="f">ფორმატი<select id="imp-fmt" data-c="imp"><option value="csv">Excel / CSV (; გამყოფით, UTF-8)</option><option value="gift">GIFT (Moodle)</option></select></label><label class="f">ფაილი<input type="file" accept=".csv,.txt,.gift" data-c="impf"></label></div>
- <label class="f">ან ჩასვით ტექსტი<textarea id="imp-txt" class="mono" data-c="imp" style="min-height:180px">${esc(CSV_TPL)}</textarea></label><p class="hint">Excel-დან: შეინახეთ როგორც „CSV UTF-8“, გამყოფი წერტილ-მძიმე.</p><div id="imp-res"></div>
- <div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" id="imp-go" data-a="impgo">დამატება</button></div>`,true);impPrev()},
- impgo:async()=>{try{await q(sb.from('questions').insert(IMP.map(x=>({...toRow(x),updated_by:ME.user.id}))));await audit(`იმპორტირდა ${IMP.length} კითხვა`);close();render();toast(IMP.length+' კითხვა დაემატა')}catch(e){fail(e)}},
+ tpl:xlsTemplate,import:impOpen,impgo:impGo,
+ qchild:d=>qEdit(null,d.id),qprev:qePrev,
+ qoadd:()=>{qeSync();QE.opts.push('');qeBody()},
+ qodel:d=>{qeSync();const i=+d.i;if(QE.opts.length<=2){toast('მინიმუმ 2 ვარიანტი');return}QE.opts.splice(i,1);QE.ans=QE.ans.filter(j=>j!==i).map(j=>j>i?j-1:j);qeBody()},
+ fsel:d=>{F.folder=d.id||'';store.set('tp-folder',F.folder);render()},
+ fedit:d=>fEdit(d.id),fsave:fSave,
+ fdel:d=>{const f=FD.find(x=>x.id===d.id);if(!f)return;if(QS.some(x=>x.folder===f.id)){toast('ფოლდერში კითხვებია. ჯერ გადაიტანეთ ან დაარქივეთ ისინი.');return}ask('ფოლდერის წაშლა',`წაიშლება ფოლდერი „${f.name}“.`,'წაშლა',async()=>{try{await q(sb.from('folders').delete().eq('id',f.id));await audit('ფოლდერი წაიშალა: '+f.name);F.folder='';store.set('tp-folder','');render()}catch(e){fail(e)}},true)},
  /* tests */
  tedit:d=>tEdit(d.id),tsave:tSave,
  radd:()=>{const w=$('#te-rules');w.insertAdjacentHTML('beforeend',w.dataset.tpl)},
@@ -815,10 +1079,12 @@ document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target
 });
 function onField(e){
  const el=e.target,c=el.dataset?.c;if(!c)return;
- if(c==='bf'){F.q=$('#bq').value;F.topic=$('#btopic').value;F.type=$('#btype').value;F.diff=$('#bdiff').value;$('#qlist').innerHTML=bankList()}
- else if(c==='qe')qePrev();
- else if(c==='imp')impPrev();
- else if(c==='impf'&&e.type==='change'){const f=el.files[0];if(!f)return;f.text().then(t=>{$('#imp-txt').value=t;if(/\.gift$|\.txt$/i.test(f.name)&&/\{/.test(t))$('#imp-fmt').value='gift';impPrev()})}
+ if(c==='bf'){F.q=$('#bq').value;F.type=$('#btype').value;F.diff=$('#bdiff').value;$('#qlist').innerHTML=bankList()}
+ else if(c==='qek'&&e.type==='change'){qeSync();QE.kind=el.value;qeBody()}
+ else if(c==='qef'&&e.type==='change'){if(!QE.hasKids)$('#qe-parent').innerHTML=qeParents(el.value,null)}
+ else if(c==='imp'&&e.type==='input')impPrev();
+ else if(c==='impf'&&e.type==='change'){if(el.files[0])impFile(el.files[0])}
+ else if(c==='agree'&&e.type==='change'){P.agree=el.checked;render();setTimeout(attachVideo,50)}
  else if(c==='extra'&&e.type==='change'){q(sb.from('participants').update({extra_min:Math.max(0,+el.value||0)}).eq('id',el.dataset.p)).then(()=>toast('დამატებითი დრო შენახულია'),fail)}
  else if(c==='msid'){MON.sid=el.value;MON.sel=null;MON.alerts=[];MON.alerted=new Set();MON.lastEv=0;render()}
  else if(c==='mq'){MON.q=el.value;monDraw()}
@@ -848,7 +1114,7 @@ window.addEventListener('blur',()=>setTimeout(()=>{if(!document.hidden&&strictOn
 ['copy','cut','paste'].forEach(tp=>document.addEventListener(tp,e=>{if(strictOn()){e.preventDefault();signal('client',tp==='paste'?'ჩასმის მცდელობა (დაბლოკილია)':'კოპირების მცდელობა (დაბლოკილია)')}}));
 document.addEventListener('contextmenu',e=>{if(strictOn()){e.preventDefault();signal('client','მარჯვენა ღილაკი (დაბლოკილია)')}});
 document.addEventListener('keyup',e=>{if(e.key==='PrintScreen'&&strictOn()){signal('client','Print Screen');try{navigator.clipboard.writeText('')}catch(_){}}});
-document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&strictOn()){signal('client','სრული ეკრანიდან გასვლა');render()}});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&strictOn()){signal('client','სრული ეკრანიდან გასვლა');render()}else if(document.fullscreenElement&&VIEW==='exam'&&P.stage==='run')render()});
 window.addEventListener('online',()=>{if(P.stage==='run'){P.off=false;flush()}});
 window.addEventListener('offline',()=>{if(P.stage==='run'){P.off=true;const s=$('#xsave');if(s){s.classList.add('off');s.textContent='კავშირი გაწყდა — პასუხები ინახება ამ კომპიუტერზე'}}});
 window.addEventListener('beforeunload',e=>{if(P.stage==='run'&&P.queue.length){e.preventDefault();e.returnValue=''}});
