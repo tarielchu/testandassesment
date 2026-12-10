@@ -504,3 +504,4 @@ a.who-l:hover{background:rgba(47,128,237,.08)}
 .qlink .ic{color:var(--pink)}
 @media(max-width:900px){.prof{grid-template-columns:1fr}.prof-card{position:static}.mtool{position:static}}
 .actgrid .btn{white-space:normal;line-height:1.25;text-align:center;justify-content:center}
+@media(max-width:900px){.float{left:2vw!important;width:96vw!important;max-height:80vh}}

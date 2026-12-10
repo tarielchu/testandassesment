@@ -37,7 +37,7 @@ new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.nod
 
 /* ================= backend ================= */
 const sb=window.supabase.createClient(CFG.url,CFG.anonKey,{auth:{persistSession:true,storageKey:'tp-staff-auth'}});
-const ERR={code_not_found:'კოდი ვერ მოიძებნა. შეამოწმეთ და სცადეთ თავიდან.',not_published:'ეს ტესტი ჯერ არ არის გამოქვეყნებული.',attempts_used:'მცდელობების ლიმიტი ამოწურულია.',entry_window_closed:'შესვლის დრო ამოიწურა. დაუკავშირდით ორგანიზატორს.',too_early:'ტესტი ჯერ არ დაწყებულა.',closed:'ტესტი დასრულებულია.',time_over:'დრო ამოიწურა.',bad_token:'სესია ვერ მოიძებნა. შედით კოდით თავიდან.',forbidden:'ამ ქმედების უფლება არ გაქვთ.',bad_setup_code:'კოდი არასწორია.',score_out_of_range:'ქულა დასაშვებ ფარგლებს გარეთაა.',section_locked:'ეს სექცია დახურულია.',too_large:'ფაილი ძალიან დიდია.',user_not_found:'ამ ელფოსტით ჯერ არავინ დარეგისტრირებულა. ჯერ რეგისტრაცია უნდა გაიაროს.',cannot_demote_self:'საკუთარ როლს ვერ შეცვლით.',bad_role:'არასწორი როლი.',not_signed_in:'ჯერ შედით სისტემაში.'};
+const ERR={code_not_found:'კოდი ვერ მოიძებნა. შეამოწმეთ და სცადეთ თავიდან.',not_published:'ეს ტესტი ჯერ არ არის გამოქვეყნებული.',attempts_used:'მცდელობების ლიმიტი ამოწურულია.',entry_window_closed:'შესვლის დრო ამოიწურა. დაუკავშირდით ორგანიზატორს.',too_early:'ტესტი ჯერ არ დაწყებულა.',closed:'ტესტი დასრულებულია.',time_over:'დრო ამოიწურა.',bad_token:'სესია ვერ მოიძებნა. შედით კოდით თავიდან.',forbidden:'ამ ქმედების უფლება არ გაქვთ.',bad_setup_code:'კოდი არასწორია.',score_out_of_range:'ქულა დასაშვებ ფარგლებს გარეთაა.',section_locked:'ეს სექცია დახურულია.',too_large:'ფაილი ძალიან დიდია.',user_not_found:'ამ ელფოსტით ჯერ არავინ დარეგისტრირებულა. ჯერ რეგისტრაცია უნდა გაიაროს.',cannot_demote_self:'საკუთარ როლს ვერ შეცვლით.',bad_role:'არასწორი როლი.',not_signed_in:'ჯერ შედით სისტემაში.',name_too_short:'სახელი ძალიან მოკლეა.'};
 const errText=e=>{const m=String(e?.message||e||'');for(const k in ERR)if(m.includes(k))return ERR[k];if(/fetch|network|Failed/i.test(m))return 'ქსელის შეცდომა. შეამოწმეთ ინტერნეტი.';return m||'შეცდომა'};
 const isNet=e=>/fetch|network|Failed|Load failed/i.test(String(e?.message||e));
 async function rpc(fn,args){const {data,error}=await sb.rpc(fn,args);if(error)throw error;return data}
@@ -239,7 +239,7 @@ async function vExam(){
 function pCode(){
  return `<section class="panel login glass-card"><img class="login-logo" src="img/logo.png" alt="ფინანსთა სამინისტროს აკადემია" width="104" height="104"><h1>შესვლა ტესტზე</h1><p class="sub">შეიყვანეთ ერთჯერადი კოდი, რომელიც ორგანიზატორმა გამოგიგზავნათ.</p>
  <form data-f="code" style="margin-top:16px"><label class="f">წვდომის კოდი<input id="lc" class="mono" autocomplete="off" placeholder="XXX-XXX" style="font-size:22px;letter-spacing:.08em;text-transform:uppercase" value="${esc(P.code)}"></label>${P.err?`<p class="err">${esc(P.err)}</p>`:''}<button class="btn pri" type="submit" style="width:100%"${P.busy?' disabled':''}>${P.busy?'<span class="spin"></span>':'შესვლა'}</button></form>
- <p class="hint" style="margin-top:16px">გამოიყენეთ Chrome ან Edge კომპიუტერზე, კამერით და მიკროფონით. <a href="#verify">სერტიფიკატის შემოწმება</a> · <a href="#staff">ადმინისტრაცია</a></p></section>`;
+ <p class="hint" style="margin-top:16px">გამოიყენეთ Chrome ან Edge კომპიუტერზე, კამერით და მიკროფონით. <a href="#verify">სერტიფიკატის შემოწმება</a> · <a href="#staff">ადმინისტრატორი - შესვლა</a></p></section>`;
 }
 async function codeLogin(code){
  P.code=String(code||'').trim().toUpperCase();P.err='';P.busy=true;render();
@@ -512,7 +512,7 @@ function vStaffLogin(){
  <form data-f="reset" style="margin-top:14px"><label class="f">ელფოსტა<input id="ae" type="email" autocomplete="username" required></label><button class="btn pri" type="submit" style="width:100%">ბმულის გაგზავნა</button></form>
  <p class="hint" style="margin-top:12px"><a href="#" data-a="authmode" data-m="in">← შესვლაზე დაბრუნება</a></p></section>`;
  const inM=AUTHMODE==='in';
- return `<section class="panel login glass-card">${logo}<h1>${inM?'ადმინისტრაციის შესვლა':'რეგისტრაცია'}</h1><p class="sub">${inM?'შედით ელფოსტით და პაროლით':'შექმენით ანგარიში. როლს ადმინისტრატორი მოგანიჭებთ'}</p>
+ return `<section class="panel login glass-card">${logo}<h1>${inM?'ადმინისტრატორი - შესვლა':'რეგისტრაცია'}</h1><p class="sub">${inM?'შედით ელფოსტით და პაროლით':'შექმენით ანგარიში. როლს ადმინისტრატორი მოგანიჭებთ'}</p>
  <form data-f="auth" style="margin-top:14px"><label class="f">ელფოსტა<input id="ae" type="email" autocomplete="username" required placeholder="name@example.com"></label>${pw('ap',inM?'current-password':'new-password','პაროლი')}
  ${inM?'<p class="hint" style="margin:-4px 0 12px;text-align:right"><a href="#" data-a="authmode" data-m="reset">დაგავიწყდათ პაროლი?</a></p>':''}
  <button class="btn pri" type="submit" style="width:100%">${icon('lock',18)} ${inM?'შესვლა':'ანგარიშის შექმნა'}</button></form>
@@ -1215,7 +1215,7 @@ async function vAdmin(){
  setTimeout(auditDraw);
  return `<div class="head"><div><h1>მომხმარებლები და აუდიტი</h1><p class="sub">ვინ შედის სისტემაში, რა როლით, და ვინ რა შეცვალა</p></div><div class="acts"><a class="btn pri" href="#" data-a="unew">+ როლის მინიჭება</a></div></div>
  <div class="kpis"><div class="kpi"><b>${staff.length}</b><span>მომხმარებელი</span></div>${Object.keys(ROLES).map(r=>`<div class="kpi"><b>${cnt(r)}</b><span>${ROLES[r]}</span></div>`).join('')}<div class="kpi"><b>${today}</b><span>ქმედება დღეს</span></div></div>
- <section class="panel" style="margin-bottom:18px"><div class="card-h"><h2>მომხმარებლები</h2><span class="hint">ახალი თანამშრომელი ჯერ თავად რეგისტრირდება „ადმინისტრაციის შესვლა“ გვერდზე, შემდეგ აქ ანიჭებთ როლს</span></div>
+ <section class="panel" style="margin-bottom:18px"><div class="card-h"><h2>მომხმარებლები</h2><span class="hint">ახალი თანამშრომელი ჯერ თავად რეგისტრირდება „ადმინისტრატორი - შესვლა“ გვერდზე, შემდეგ აქ ანიჭებთ როლს</span></div>
  <div class="ucards">${staff.map(u=>`<article class="ucard"><span class="avatar lg r-${u.role}" aria-hidden="true">${esc(ini(u.full_name||u.email))}</span><div class="uc-b"><b>${esc(u.full_name)}${u.user_id===ME.user.id?' <span class="chip">თქვენ</span>':''}</b>${u.email?`<span class="sub">${esc(u.email)}</span>`:''}<span><span class="chip role-${u.role}">${ROLES[u.role]}</span></span>${'last_sign_in_at' in u?`<span class="hint" style="margin:0">ბოლო შესვლა: ${u.last_sign_in_at?fmt(u.last_sign_in_at):'არასდროს'}</span>`:''}</div>${u.email&&u.user_id!==ME.user.id?`<button class="btn sm ghost" data-a="urole" data-e="${esc(u.email)}" data-n="${esc(u.full_name)}" data-r="${u.role}">შეცვლა</button>`:''}</article>`).join('')}</div></section>
  <div class="grid2"><section class="panel"><div class="card-h"><h2>აუდიტის ჟურნალი</h2><button class="btn sm" data-a="acsv">${icon('download',16)} CSV</button></div>
   <div class="bar"><input type="search" data-c="aq" placeholder="ძებნა ქმედებაში" value="${esc(ADM.q)}" aria-label="ძებნა"><select data-c="aw" aria-label="ვინ"><option value="">ყველა მომხმარებელი</option>${actors.map(a=>`<option${a===ADM.who?' selected':''}>${esc(a)}</option>`).join('')}</select></div>
@@ -1308,7 +1308,7 @@ const ACT={
  fmax:d=>{const w=document.getElementById('fl-'+d.id);if(w)floatMax(w)},
  flive:d=>{if(MON.live?.id===d.id){liveStop();floatsTick();monDet()}else{MON.sel=d.id;liveStart(d.id);monDraw()}},
  mquick:d=>{const a=MON.atts.find(x=>x.id===d.id);if(!a)return;const k=d.k==='pause'&&a.status==='paused'?'resume':d.k;rpc('proctor_action',{p_attempt:a.id,p_action:k,p_text:k==='warn'?'გთხოვთ, უყურეთ ეკრანს და ნუ ესაუბრებით სხვებს.':null}).then(()=>{toast('შესრულდა');monPoll()},fail)},
- msel:d=>{if(MON.live&&MON.live.id!==d.id&&!MON.floats[MON.live.id])liveStop();MON.sel=d.id;MON.hb=0;if(MON.wall)floatOpen(d.id);monDraw()},
+ msel:d=>{if(MON.live&&MON.live.id!==d.id&&!MON.floats[MON.live.id])liveStop();MON.sel=d.id;MON.hb=0;if(MON.wall&&innerWidth>900)floatOpen(d.id);else $("#mdet")?.scrollIntoView({behavior:"smooth",block:"start"});monDraw()},
  mact:d=>{const a=MON.atts.find(x=>x.id===MON.sel);if(!a)return;const txt=$('#mc-in')?.value.trim();
   const go=async()=>{try{await rpc('proctor_action',{p_attempt:a.id,p_action:d.k,p_text:d.k==='warn'?(txt||'გთხოვთ, უყურეთ ეკრანს და ნუ ესაუბრებით სხვებს.'):d.k==='add_time'?'5':null});if($('#mc-in'))$('#mc-in').value='';toast('შესრულდა');monPoll()}catch(e){fail(e)}};
   if(d.k==='terminate')ask('ტესტის შეწყვეტა',`${a.name}: ტესტი შეწყდება და შეფასდება გაცემული პასუხებით. გადაწყვეტილება აისახება აუდიტის ჟურნალში.`,'შეწყვეტა',go,true);else go()},
