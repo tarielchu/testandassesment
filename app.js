@@ -591,6 +591,8 @@ async function monPoll(){
   const atts=await q(sb.from('attempts').select('id,token,status,risk,deadline,started_at,submitted_at,last_frame_at,warning,question_ids,participants(full_name)').eq('session_id',MON.sid).order('started_at'));
   MON.atts=atts.map(a=>({...a,name:a.participants?.full_name||'?',risk:+a.risk}));
   monChannels();
+  if(MON.wall&&(!MON.fbAt||now()-MON.fbAt>15000)){MON.fbAt=now();const need=MON.atts.filter(x=>['run','paused'].includes(x.status)&&!(MON.thumbAt?.[x.id]>now()-15000)).map(x=>x.id);
+   if(need.length){const fr=await q(sb.from('attempts').select('id,last_frame').in('id',need.slice(0,60)));for(const r of fr)if(r.last_frame&&!(MON.thumbAt?.[r.id]>now()-15000))MON.thumbs[r.id]=r.last_frame}}
   const th=monTh();
   for(const a of MON.atts)if(a.risk>=th.r&&a.status==='run'&&!MON.alerted.has(a.id)){MON.alerted.add(a.id);MON.alerts.unshift({t:now(),id:a.id,name:a.name,txt:'რისკის ქულა '+Math.round(a.risk)});beep()}
   if(MON.atts.length){const ev=await q(sb.from('events').select('id,attempt_id,kind,detail,weight,at').in('attempt_id',MON.atts.map(a=>a.id)).gt('id',MON.lastEv).order('id').limit(200));
@@ -635,7 +637,7 @@ function monChannels(){
  for(const id of Object.keys(MON.ch))if(!want.has(id)){sb.removeChannel(MON.ch[id]);delete MON.ch[id];if(MON.live?.id===id)liveStop()}
  for(const [id,a] of want)if(!MON.ch[id]){
   MON.ch[id]=sb.channel('live-'+a.token,{config:{broadcast:{self:false}}})
-   .on('broadcast',{event:'thumb'},({payload})=>{if(typeof payload?.img==='string'&&payload.img.startsWith('data:image/jpeg')){MON.thumbs[id]=payload.img;if(MON.wall){const i=MON.atts.findIndex(x=>x.id===id),im=$('#seats')?.children[i]?.querySelector('img');if(im)im.src=payload.img}}})
+   .on('broadcast',{event:'thumb'},({payload})=>{if(typeof payload?.img==='string'&&payload.img.startsWith('data:image/jpeg')){MON.thumbs[id]=payload.img;(MON.thumbAt=MON.thumbAt||{})[id]=now();if(MON.wall){const i=MON.atts.findIndex(x=>x.id===id),im=$('#seats')?.children[i]?.querySelector('img');if(im)im.src=payload.img}}})
    .on('broadcast',{event:'rtc'},({payload})=>liveRtcM(id,payload).catch(e=>console.warn('rtc',e)))
    .subscribe()}
  const t=now();if(!MON.hb||t-MON.hb>5000){MON.hb=t;for(const [id,ch] of Object.entries(MON.ch))if(MON.wall||MON.sel===id)ch.send({type:'broadcast',event:'watch',payload:{}})}
