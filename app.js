@@ -1,0 +1,785 @@
+/* Online testing platform: pilot build (Supabase backend). */
+{
+/* ================= helpers ================= */
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const now=()=>Date.now();
+const r2=x=>Math.round(x*100)/100;
+const fmt=t=>t?new Date(t).toLocaleString('ka-GE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
+const fmtS=t=>new Date(t).toLocaleTimeString('ka-GE',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const lines=s=>String(s||'').split('\n').map(x=>x.trim()).filter(Boolean);
+const rng=seed=>{let s=(seed%2147483646)+1;return()=>(s=s*16807%2147483647)/2147483647};
+const shuffle=(a,r=Math.random)=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
+const hash=str=>{let h=7;for(const c of String(str))h=(h*31+c.charCodeAt(0))%2147483000;return h+1};
+const CODECH='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const genCode=()=>{const b=new Uint32Array(6);crypto.getRandomValues(b);let c='';for(let i=0;i<6;i++){c+=CODECH[b[i]%CODECH.length];if(i===2)c+='-'}return c};
+const tex=s=>String(s??'').split(/(\$[^$]+\$)/g).map(p=>/^\$[^$]+\$$/.test(p)&&window.katex?katex.renderToString(p.slice(1,-1),{throwOnError:false}):esc(p)).join('');
+const blanks=t=>[...String(t).matchAll(/\[\[([^\]]+)\]\]/g)].map(m=>m[1].split('|').map(x=>x.trim()));
+const plain=t=>String(t).replace(/\[\[[^\]]*\]\]/g,'_____');
+const isEmpty=a=>a==null||a===''||(Array.isArray(a)&&!a.length);
+const localISO=d=>{const p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`};
+const store={get:(k,d=null)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(_){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(_){}},del:k=>{try{localStorage.removeItem(k)}catch(_){}}};
+const download=(name,text,type='text/csv;charset=utf-8')=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+text],{type}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)};
+const csvCell=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+
+/* Georgian capitals (Mtavruli) for headings, nav and primary buttons, like mofacademy.ge */
+const CAPSEL='h1,h2,.nav a,.btn.pri,.cap,.kpi span';
+const MT=s=>s.replace(/[ა-ჺჽ-ჿ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0xBC0));
+function caps(root){for(const el of root.querySelectorAll(CAPSEL)){const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())if(!n.parentElement.closest('.katex'))n.nodeValue=MT(n.nodeValue)}}
+new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.nodeType===1){if(n.matches?.(CAPSEL))caps(n.parentElement||n);else caps(n)}}).observe(document.body,{childList:true,subtree:true});
+
+/* ================= backend ================= */
+const sb=window.supabase.createClient(CFG.url,CFG.anonKey,{auth:{persistSession:true,storageKey:'tp-staff-auth'}});
+const ERR={code_not_found:'კოდი ვერ მოიძებნა. შეამოწმეთ და სცადეთ თავიდან.',not_published:'ეს ტესტი ჯერ არ არის გამოქვეყნებული.',attempts_used:'მცდელობების ლიმიტი ამოწურულია.',entry_window_closed:'შესვლის დრო ამოიწურა. დაუკავშირდით ორგანიზატორს.',too_early:'ტესტი ჯერ არ დაწყებულა.',closed:'ტესტი დასრულებულია.',time_over:'დრო ამოიწურა.',bad_token:'სესია ვერ მოიძებნა. შედით კოდით თავიდან.',forbidden:'ამ ქმედების უფლება არ გაქვთ.',bad_setup_code:'კოდი არასწორია.',score_out_of_range:'ქულა დასაშვებ ფარგლებს გარეთაა.',section_locked:'ეს სექცია დახურულია.',too_large:'ფაილი ძალიან დიდია.',user_not_found:'ამ ელფოსტით ჯერ არავინ დარეგისტრირებულა. ჯერ რეგისტრაცია უნდა გაიაროს.',cannot_demote_self:'საკუთარ როლს ვერ შეცვლით.',bad_role:'არასწორი როლი.',not_signed_in:'ჯერ შედით სისტემაში.'};
+const errText=e=>{const m=String(e?.message||e||'');for(const k in ERR)if(m.includes(k))return ERR[k];if(/fetch|network|Failed/i.test(m))return 'ქსელის შეცდომა. შეამოწმეთ ინტერნეტი.';return m||'შეცდომა'};
+const isNet=e=>/fetch|network|Failed|Load failed/i.test(String(e?.message||e));
+async function rpc(fn,args){const {data,error}=await sb.rpc(fn,args);if(error)throw error;return data}
+async function q(p){const {data,error}=await p;if(error)throw error;return data}
+
+/* ================= dictionaries ================= */
+const TYPES={single:'ერთი სწორი პასუხი',multi:'რამდენიმე სწორი პასუხი',tf:'სწორია / მცდარია',match:'შესაბამისობა',order:'თანმიმდევრობა',cloze:'გამოტოვებული სიტყვა',numeric:'რიცხვითი პასუხი',hotspot:'წერტილის მონიშვნა',short:'მოკლე პასუხი',essay:'ესე',file:'ფაილის ატვირთვა',code:'კოდის დაწერა'};
+const MANUAL=new Set(['short','essay','file','code']);
+const MODES={exam:'საგამოცდო',practice:'სავარჯიშო',adaptive:'ადაპტიური',section:'სექციური',survey:'გამოკითხვა'};
+const STRICT=new Set(['exam','adaptive','section']);
+const STAT={draft:'პროექტი',review:'რეცენზიაზე',published:'გამოქვეყნებული'};
+const DIFF={1:'მარტივი',2:'საშუალო',3:'რთული'};
+const ROLES={admin:'სუპერადმინი',author:'ტესტის ავტორი',proctor:'პროქტორი',grader:'შემფასებელი'};
+const SIG={gaze:'მზერა ეკრანს გარეთ',head:'თავის მობრუნება',face:'სახე / ადამიანები კადრში',id:'იდენტობა',obj:'ობიექტი კადრში',voice:'საუბარი / ხმა',client:'კლიენტის მოვლენა'};
+const W0={gaze:8,head:10,face:25,id:40,obj:20,voice:12,client:30};
+const VIEWS={bank:['კითხვების ბანკი',['author']],tests:['ტესტები',['author']],sessions:['სესიები',[]],monitor:['მონიტორინგი',['proctor']],grading:['შეფასება',['grader']],results:['შედეგები',['grader']],admin:['აუდიტი და მომხმარებლები',[]]};
+const canSee=(v,role)=>role==='admin'||VIEWS[v][1].includes(role);
+
+/* ================= UI primitives ================= */
+function modal(html,wide){$('#modal').innerHTML=`<div class="mb" data-a="mbg"><div class="box${wide?' wide':''}" role="dialog" aria-modal="true">${html}</div></div>`;const f=$('#modal .box input,#modal .box textarea,#modal .box select');f&&f.focus()}
+const close=()=>{$('#modal').innerHTML=''};
+let askCb=null;
+function ask(title,text,yes,cb,danger){askCb=cb;modal(`<h2>${esc(title)}</h2><p>${esc(text)}</p><div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn ${danger?'dark':'pri'}" data-a="askyes">${esc(yes)}</button></div>`)}
+function toast(msg,undo){const el=document.createElement('div');el.className='tst';el.innerHTML=`<span>${esc(msg)}</span>${undo?'<button type="button">გაუქმება</button>':''}`;if(undo)el.querySelector('button').onclick=()=>{undo();el.remove()};$('#toast').append(el);setTimeout(()=>el.remove(),undo?7000:3800)}
+const fail=e=>{console.error(e);toast(errText(e))};
+const riskCls=(r,y=30,rd=70)=>r>=rd?'bad':r>=y?'warn':'ok';
+
+/* ================= question model ================= */
+/* "Edit form" shape (q.opts, q.ans, q.pairs...) <-> database row (body, payload, answer_key) */
+function toRow(q){
+ const r={type:q.type,topic:q.topic,difficulty:q.diff,points:q.pts,tags:q.tags,body:q.text,explanation:q.expl||'',payload:{},answer_key:{}};
+ switch(q.type){
+  case 'single':r.payload={options:q.opts};r.answer_key=q.ans==null?{}:{correct:q.ans};break;
+  case 'multi':r.payload={options:q.opts};r.answer_key={correct:q.ans};break;
+  case 'tf':r.answer_key={correct:!!q.ans};break;
+  case 'match':r.payload={left:q.pairs.map(p=>p[0]),right:shuffle(q.pairs.map(p=>p[1]))};r.answer_key={correct:q.pairs.map(p=>p[1])};break;
+  case 'order':{let s=shuffle(q.items);for(let i=0;i<5&&s.join('\u0001')===q.items.join('\u0001');i++)s=shuffle(q.items);r.payload={items:s};r.answer_key={correct:q.items};break}
+  case 'cloze':{const bl=[],co=[];let i=0;r.body=q.text.replace(/\[\[([^\]]+)\]\]/g,(m,x)=>{const o=x.split('|').map(s=>s.trim());co.push(o[0]);bl.push(shuffle(o));return `[[#${i++}]]`});r.payload={blanks:bl};r.answer_key={correct:co};break}
+  case 'numeric':r.answer_key={value:q.ans,tol:q.tol||0};break;
+  case 'hotspot':r.answer_key={x:q.x,y:q.y,r:q.r};break;
+  case 'short':case 'essay':r.answer_key={kw:q.kw||[]};break;
+  case 'code':r.payload={fn:q.fn};r.answer_key={fn:q.fn,tests:q.tests};break;
+ }
+ return r;
+}
+function fromRow(r){
+ const k=r.answer_key||{},p=r.payload||{};
+ const q={id:r.id,type:r.type,topic:r.topic,diff:r.difficulty,pts:+r.points,tags:r.tags||[],text:r.body,expl:r.explanation||'',version:r.version};
+ switch(r.type){
+  case 'single':q.opts=p.options||[];q.ans=k.correct??null;break;
+  case 'multi':q.opts=p.options||[];q.ans=k.correct||[];break;
+  case 'tf':q.ans=!!k.correct;break;
+  case 'match':q.pairs=(p.left||[]).map((l,i)=>[l,(k.correct||[])[i]]);break;
+  case 'order':q.items=k.correct||[];break;
+  case 'cloze':q.text=String(r.body).replace(/\[\[#(\d+)\]\]/g,(m,i)=>{const c=(k.correct||[])[i],o=((p.blanks||[])[i]||[]).filter(x=>x!==c);return '[['+[c,...o].join('|')+']]'});break;
+  case 'numeric':q.ans=k.value;q.tol=k.tol||0;break;
+  case 'hotspot':q.x=k.x;q.y=k.y;q.r=k.r;break;
+  case 'short':case 'essay':q.kw=k.kw||[];break;
+  case 'code':q.fn=k.fn||p.fn;q.tests=k.tests||[];break;
+ }
+ return q;
+}
+const correctText=r=>{const k=r.answer_key||{},p=r.payload||{};switch(r.type){
+ case 'single':return k.correct==null?'—':(p.options||[])[k.correct];
+ case 'multi':return (k.correct||[]).map(i=>p.options[i]).join(', ');
+ case 'tf':return k.correct?'სწორია':'მცდარია';
+ case 'match':return (p.left||[]).map((l,i)=>l+' → '+k.correct[i]).join('; ');
+ case 'order':return (k.correct||[]).join(' → ');
+ case 'cloze':return (k.correct||[]).join(', ');
+ case 'numeric':return k.value+(k.tol?' ± '+k.tol:'');
+ case 'hotspot':return `(${k.x}, ${k.y})`;
+ default:return 'ფასდება ხელით'}};
+
+/* Renders a question as the participant sees it: q = {id,type,body,payload} */
+function renderQ(q,a,o={}){
+ const p=q.payload||{},nm='q-'+q.id+(o.pfx||''),dis=o.ro?' disabled':'',seedN=hash(q.id+(o.seed||'')),key=o.key;
+ const D=`data-c="ans" data-q="${q.id}"`;
+ const ord=n=>o.shuffle===false?[...Array(n).keys()]:shuffle([...Array(n).keys()],rng(seedN));
+ let h=q.type==='cloze'?'':`<div class="qbody">${tex(q.body)}</div>`;
+ switch(q.type){
+  case 'single':case 'multi':{const multi=q.type==='multi',opts=p.options||[];
+   h+=`<div class="opts">${ord(opts.length).map(i=>{const on=multi?(a||[]).includes(i):a===i;let cls='';if(key&&key.correct!=null){const ok=multi?key.correct.includes(i):key.correct===i;cls=ok?' good':on?' wrong':''}return `<label class="opt${cls}"><input type="${multi?'checkbox':'radio'}" name="${nm}" value="${i}" ${D} data-k="${q.type}"${on?' checked':''}${dis}><span>${tex(opts[i])}</span></label>`}).join('')}</div>`;
+   if(multi)h+='<p class="hint" style="margin-top:6px">შეიძლება რამდენიმე სწორი პასუხი იყოს. მცდარი მონიშვნა ქულას ამცირებს.</p>';break}
+  case 'tf':h+=`<div class="opts">${[true,false].map(v=>`<label class="opt${key?(key.correct===v?' good':a===v?' wrong':''):''}"><input type="radio" name="${nm}" value="${v}" ${D} data-k="tf"${a===v?' checked':''}${dis}><span>${v?'სწორია':'მცდარია'}</span></label>`).join('')}</div>`;break;
+  case 'match':h+=(p.left||[]).map((l,i)=>`<div class="mrow"><span>${tex(l)}</span><select ${D} data-k="match" data-i="${i}" aria-label="${esc(l)}"${dis}><option value="">— აირჩიეთ —</option>${(p.right||[]).map(x=>`<option${(a||[])[i]===x?' selected':''}>${esc(x)}</option>`).join('')}</select></div>`).join('');break;
+  case 'order':{const cur=Array.isArray(a)&&a.length===(p.items||[]).length?a:(p.items||[]);h+=`<ol class="ord">${cur.map((x,i)=>`<li><span>${tex(x)}</span><button class="btn sm" data-a="ord" data-q="${q.id}" data-i="${i}" data-d="-1" aria-label="ზემოთ"${i===0||o.ro?' disabled':''}>↑</button><button class="btn sm" data-a="ord" data-q="${q.id}" data-i="${i}" data-d="1" aria-label="ქვემოთ"${i===cur.length-1||o.ro?' disabled':''}>↓</button></li>`).join('')}</ol><p class="hint" style="margin-top:6px">ისრებით დაალაგეთ სწორი თანმიმდევრობით</p>`;break}
+  case 'cloze':h=`<div class="qbody cloze">${String(q.body).split(/(\[\[#\d+\]\])/g).map(part=>{const m=part.match(/^\[\[#(\d+)\]\]$/);if(!m)return tex(part);const i=+m[1];return `<select ${D} data-k="cloze" data-i="${i}" aria-label="გამოტოვება ${i+1}"${dis}><option value="">…</option>${((p.blanks||[])[i]||[]).map(x=>`<option${(a||[])[i]===x?' selected':''}>${esc(x)}</option>`).join('')}</select>`}).join('')}</div>`;break;
+  case 'numeric':h+=`<p style="margin-top:12px"><input inputmode="decimal" ${D} data-k="text" value="${esc(a??'')}" placeholder="პასუხი" aria-label="პასუხი" style="width:12em"${dis}></p>`;break;
+  case 'hotspot':{let g='';for(let i=-5;i<=5;i++){g+=`<line x1="${i}" y1="-5.5" x2="${i}" y2="5.5" stroke="currentColor" stroke-width="${i?0.02:0.06}" opacity="${i?0.35:0.9}"/><line x1="-5.5" y1="${i}" x2="5.5" y2="${i}" stroke="currentColor" stroke-width="${i?0.02:0.06}" opacity="${i?0.35:0.9}"/>`;if(i){g+=`<text x="${i}" y="0.45" font-size="0.32" text-anchor="middle" fill="currentColor">${i}</text><text x="-0.2" y="${-i+0.1}" font-size="0.32" text-anchor="end" fill="currentColor">${i}</text>`}}
+   const mk=a&&a.x!=null?`<circle cx="${a.x}" cy="${-a.y}" r="0.22" fill="#0469b8"/><circle cx="${a.x}" cy="${-a.y}" r="0.4" fill="none" stroke="#0469b8" stroke-width="0.06"/>`:'';
+   const tg=key&&key.x!=null?`<circle cx="${key.x}" cy="${-key.y}" r="${key.r}" fill="none" stroke="var(--ok)" stroke-width="0.08" stroke-dasharray="0.2 0.12"/>`:'';
+   h+=`<svg class="hot" viewBox="-6 -6 12 12" ${o.ro?'':`data-a="hot" data-q="${q.id}"`} role="img" aria-label="საკოორდინატო სიბრტყე">${g}${tg}${mk}</svg><p class="hint" style="margin-top:6px">${a&&a.x!=null?`მონიშნულია: (${a.x}, ${a.y})`:'დააწკაპუნეთ სიბრტყეზე'}</p>`;break}
+  case 'short':h+=`<p style="margin-top:12px"><input ${D} data-k="text" value="${esc(a??'')}" placeholder="თქვენი პასუხი" aria-label="პასუხი" style="width:100%"${dis}></p>`;break;
+  case 'essay':{const wc=String(a||'').split(/\s+/).filter(Boolean).length;h+=`<textarea ${D} data-k="text" rows="8" aria-label="ესე" style="margin-top:12px;min-height:220px"${dis}>${esc(a??'')}</textarea><p class="hint" style="margin-top:4px"><span data-wc="${q.id}">${wc}</span> სიტყვა</p>`;break}
+  case 'file':h+=`<p style="margin-top:12px"><input type="file" ${D} data-k="file" aria-label="ფაილი"${dis}></p><p class="hint">მაქსიმუმ 2 მბ</p>${a&&a.name?`<p class="hint">ატვირთულია: <b>${esc(a.name)}</b> (${Math.round(a.size/1024)} კბ)</p>`:''}`;break;
+  case 'code':h+=`<textarea class="code" spellcheck="false" ${D} data-k="text" aria-label="კოდი" style="margin-top:12px"${dis}>${esc(a??`function ${p.fn||'solution'}(a, b) {\n  \n}`)}</textarea>`;break;
+ }
+ return h;
+}
+
+/* runs a code answer against the author's tests inside a worker (grader side) */
+function runCode(key,src){return new Promise(res=>{
+ let w;const body='onmessage=e=>{const d=e.data;try{const f=new Function(d.src+"\\nreturn typeof "+d.fn+"===\\"function\\"?"+d.fn+":null")();if(!f){postMessage({pass:0,err:"ფუნქცია "+d.fn+" ვერ მოიძებნა"});return}let p=0;for(const t of d.tests){try{if(JSON.stringify(f(...t[0]))===JSON.stringify(t[1]))p++}catch(_){}}postMessage({pass:p})}catch(err){postMessage({pass:0,err:String(err&&err.message||err)})}}';
+ try{w=new Worker(URL.createObjectURL(new Blob([body],{type:'text/javascript'})))}catch(_){res({pass:0,err:'ვერ გაეშვა'});return}
+ const to=setTimeout(()=>{w.terminate();res({pass:0,err:'დროის ლიმიტი (2 წმ)'})},2000);
+ w.onmessage=e=>{clearTimeout(to);w.terminate();res(e.data)};w.onerror=()=>{clearTimeout(to);w.terminate();res({pass:0,err:'შეცდომა'})};
+ w.postMessage({src:String(src||''),fn:key.fn,tests:key.tests||[]});
+})}
+
+/* ================= router ================= */
+let VIEW='exam', ME=null; // ME = {user, role, name}
+function route(){
+ const h=location.hash.slice(1);
+ if(h==='verify'){VIEW='verify'}
+ else if(h==='staff'||VIEWS[h]){VIEW=ME&&ME.role?(VIEWS[h]&&canSee(h,ME.role)?h:Object.keys(VIEWS).find(v=>canSee(v,ME.role))):'staff'}
+ else VIEW='exam';
+ stopPolls();
+ nav();render();
+}
+function nav(){
+ const staff=VIEW!=='exam'&&VIEW!=='verify';
+ $('#nav').innerHTML=staff&&ME&&ME.role?Object.keys(VIEWS).filter(v=>canSee(v,ME.role)).map(v=>`<a href="#${v}" class="${v===VIEW?'on':''}">${VIEWS[v][0]}</a>`).join(''):'';
+ $('#who').innerHTML=staff&&ME?`<span>${esc(ME.name||ME.user.email)}${ME.role?' · '+ROLES[ME.role]:''}</span><button class="btn sm" data-a="logout" style="min-height:34px">გასვლა</button>`:'';
+}
+async function render(){
+ document.body.classList.toggle('kiosk',VIEW==='exam'&&P.stage==='run');
+ const fns={exam:vExam,verify:vVerify,staff:vStaffLogin,bank:vBank,tests:vTests,sessions:vSessions,monitor:vMonitor,grading:vGrading,results:vResults,admin:vAdmin};
+ try{const h=await fns[VIEW]();if(typeof h==='string')$('#app').innerHTML=h}catch(e){console.error(e);$('#app').innerHTML=`<div class="empty">ვერ ჩაიტვირთა: ${esc(errText(e))}<br><button class="btn" data-a="reload" style="margin-top:12px">თავიდან ცდა</button></div>`}
+}
+const polls=[];const stopPolls=()=>{while(polls.length)clearInterval(polls.pop())};
+
+/* ================= PARTICIPANT ================= */
+const P={stage:'code',code:'',info:null,token:store.get('tp-token'),st:null,qc:{},ans:{},cur:0,queue:store.get('tp-queue',[]),off:false,res:null,consent:false,cam:null,mic:null,camOk:false,ai:null,caps:{},lastEv:{},offset:0,fb:{},busy:false};
+if(P.token)P.stage='resume';
+const devId=store.get('tp-dev')||(()=>{const d=crypto.randomUUID();store.set('tp-dev',d);return d})();
+
+async function vExam(){
+ if(P.stage==='resume'){try{await loadState();P.stage=['done','terminated'].includes(P.st.status)?'done':'run';if(P.stage==='done')await finish(true);else{await loadQ(P.cur);if(STRICT.has(P.st.mode))await camStart(false)}}catch(e){if(isNet(e)){return `<div class="empty">ქსელთან კავშირი ვერ დამყარდა. <button class="btn" data-a="reload">თავიდან ცდა</button></div>`}store.del('tp-token');P.token=null;P.stage='code'}}
+ if(P.stage==='code')return pCode();
+ if(P.stage==='check')return pCheck();
+ if(P.stage==='run'){startRunLoops();return pRun()}
+ return pDone();
+}
+function pCode(){
+ return `<section class="panel login"><h1>შესვლა ტესტზე</h1><p class="sub">შეიყვანეთ ერთჯერადი კოდი, რომელიც ორგანიზატორმა გამოგიგზავნათ.</p>
+ <form data-f="code" style="margin-top:16px"><label class="f">წვდომის კოდი<input id="lc" class="mono" autocomplete="off" placeholder="XXX-XXX" style="font-size:22px;letter-spacing:.08em;text-transform:uppercase" value="${esc(P.code)}"></label>${P.err?`<p class="err">${esc(P.err)}</p>`:''}<button class="btn pri" type="submit" style="width:100%"${P.busy?' disabled':''}>${P.busy?'<span class="spin"></span>':'შესვლა'}</button></form>
+ <p class="hint" style="margin-top:16px">გამოიყენეთ Chrome ან Edge კომპიუტერზე, კამერით და მიკროფონით. <a href="#verify">სერტიფიკატის შემოწმება</a> · <a href="#staff">პერსონალი</a></p></section>`;
+}
+async function codeLogin(code){
+ P.code=String(code||'').trim().toUpperCase();P.err='';P.busy=true;render();
+ try{
+  const r=await rpc('participant_login',{p_code:P.code});
+  if(r.error){P.err=ERR[r.error]||r.error;if(r.starts_at)P.err+=' დაწყება: '+fmt(r.starts_at)}
+  else if(r.resume){P.token=r.resume;store.set('tp-token',P.token);P.stage='resume'}
+  else{P.info=r;P.stage=r.strict?'check':'start';if(!r.strict){P.busy=false;return startAttempt()}}
+ }catch(e){P.err=errText(e)}
+ P.busy=false;render();
+}
+function pCheck(){
+ const i=P.info, ext=window.screen&&'isExtended' in screen?screen.isExtended:null;
+ const ready=P.consent&&P.camOk&&P.caps.face&&P.caps.doc;
+ const chk=[[!!document.documentElement.requestFullscreen,'სრული ეკრანის რეჟიმი ხელმისაწვდომია'],[ext===false||ext===null,ext===null?'მეორე მონიტორი: ბრაუზერი ვერ ამოწმებს — გამორთეთ ხელით':'მეორე მონიტორი არ არის მიერთებული'],[!navigator.webdriver,'ავტომატიზაცია არ ჩანს'],[navigator.onLine,'ინტერნეტ-კავშირი აქტიურია'],[P.camOk,P.camOk?'კამერა და მიკროფონი ჩართულია':'კამერა ჯერ არ არის ჩართული'],[P.ai===true?true:P.ai===false?false:null,P.ai===true?'სახის ამოცნობა მუშაობს':P.ai===false?'სახის ამოცნობა ვერ ჩაიტვირთა (ჩანაწერი მაინც გაიგზავნება)':'სახის ამოცნობის ჩატვირთვა…']];
+ return `<h1>${esc(i.test)}: მზადება</h1><p class="sub" style="margin-bottom:16px">${esc(i.participant)} · ${MODES[i.mode]} · ${i.minutes} წთ${i.extra?` + ${i.extra} წთ დამატებითი`:''}</p>
+ <div class="grid2"><div class="steps">
+ <section class="panel"><h2>1. თანხმობა</h2><p>ტესტის განმავლობაში კამერა ყოველ ${CFG.frameEverySec} წამში ერთ კადრს უგზავნის ზედამხედველს (პროქტორს), ხოლო საეჭვო მომენტში (სახე არ ჩანს, კადრში ორი ადამიანია, ისმის საუბარი, დატოვეთ ფანჯარა) კადრი ინახება. ხმა არ იწერება — მხოლოდ მისი დონე იზომება. კომპიუტერი მხოლოდ ნიშნავს საეჭვო მომენტებს; გადაწყვეტილებას ყოველთვის ადამიანი იღებს. ჩანაწერები ინახება შეზღუდული ვადით და შემდეგ ავტომატურად იშლება. გაქვთ უფლება ნახოთ საკუთარი ჩანაწერი და გაასაჩივროთ გადაწყვეტილება.</p>
+ <label class="chk"><input type="checkbox" data-c="consent"${P.consent?' checked':''}> წავიკითხე და ვეთანხმები</label>
+ <p class="hint" style="margin:6px 0 0">არ ეთანხმებით? დაუკავშირდით ორგანიზატორს ადგილზე ჩაბარების შესათანხმებლად.</p></section>
+ <section class="panel"><h2>2. კამერა და იდენტიფიკაცია</h2>
+ ${P.camOk?`<video id="pv" class="video" autoplay muted playsinline></video><div class="row" style="margin-top:10px"><button class="btn" data-a="capface">${P.caps.face?'✓ სახე გადაღებულია':'სახის გადაღება'}</button><button class="btn" data-a="capdoc">${P.caps.doc?'✓ დოკუმენტი გადაღებულია':'პირადობის მოწმობის გადაღება'}</button></div><p class="hint" style="margin-top:8px">დოკუმენტის გადაღებისას დაიჭირეთ იგი კამერასთან ახლოს. კადრები ინახება ზედამხედველის მიერ შესამოწმებლად.</p>`:`<p class="sub">ბრაუზერი მოგთხოვთ კამერისა და მიკროფონის ნებართვას.</p><button class="btn pri" data-a="camon">კამერის ჩართვა</button>${P.camErr?`<p class="err">${esc(P.camErr)}</p>`:''}`}
+ </section></div>
+ <div class="steps"><section class="panel"><h2>3. სისტემის შემოწმება</h2><ul class="chk-list">${chk.map(([v,l])=>`<li><b style="color:${v===null?'var(--mute)':v?'var(--ok)':'var(--bad)'}">${v===null?'○':v?'✓':'✕'}</b><span>${l}</span></li>`).join('')}</ul></section>
+ <section class="panel"><h2>წესები</h2><ul class="chk-list"><li><b>•</b><span>ტესტი გაიხსნება სრულ ეკრანზე. სხვა ფანჯარაზე გადასვლა, კოპირება, ჩასმა და სრული ეკრანიდან გასვლა ფიქსირდება.</span></li><li><b>•</b><span>პასუხები ავტომატურად ინახება. კავშირის გაწყვეტისას გააგრძელეთ — პასუხები გაიგზავნება აღდგენისას. გვერდის დახურვის შემთხვევაში შედით იმავე კოდით.</span></li><li><b>•</b><span>${i.mode==='section'?'სექციას აქვს საკუთარი დრო; წინა სექციაში დაბრუნება შეუძლებელია.':i.mode==='adaptive'?'შემდეგი კითხვის სირთულე წინა პასუხზეა დამოკიდებული; უკან დაბრუნება შეუძლებელია.':'შეგიძლიათ კითხვებს შორის გადაადგილება და მონიშვნა.'}</span></li></ul>
+ <button class="btn pri" data-a="xstart" style="width:100%;margin-top:14px"${ready&&!P.busy?'':' disabled'}>${P.busy?'<span class="spin"></span>':'ტესტის დაწყება'}</button>${ready?'':'<p class="hint" style="margin-top:8px">საჭიროა თანხმობა, ჩართული კამერა, სახისა და დოკუმენტის გადაღება</p>'}${P.err?`<p class="err">${esc(P.err)}</p>`:''}</section></div></div>`;
+}
+/* ---------- camera, microphone, face detection ---------- */
+async function camStart(fromClick){
+ if(P.cam){attachVideo();return true}
+ try{
+  P.cam=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'},audio:true});
+  P.camOk=true;P.camErr='';
+  if(!document.querySelector('.selfcam')){const d=document.createElement('div');d.className='selfcam no-print';d.innerHTML='<video autoplay muted playsinline></video><span>● კამერა</span>';document.body.append(d)}
+  attachVideo();
+  micStart();
+  if(P.ai===null||P.ai===undefined){P.ai=null;aiLoad().then(ok=>{P.ai=ok;if(P.stage==='check')render()})}
+  return true;
+ }catch(e){P.camOk=false;P.camErr='კამერაზე წვდომა ვერ მოხერხდა: '+(e.name==='NotAllowedError'?'ნებართვა არ მოგვეცა. დაუშვით კამერა ბრაუზერის მისამართის ზოლში.':e.message);if(fromClick)render();return false}
+}
+function attachVideo(){for(const v of document.querySelectorAll('#pv,.selfcam video'))if(v.srcObject!==P.cam)v.srcObject=P.cam;const sc=document.querySelector('.selfcam');if(sc)sc.style.display=P.stage==='check'?'none':'block'}
+function frame(w=320){const v=document.querySelector('.selfcam video');if(!v||!v.videoWidth)return null;const c=document.createElement('canvas');c.width=w;c.height=Math.round(w*v.videoHeight/v.videoWidth);c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c.toDataURL('image/jpeg',0.6)}
+async function aiLoad(){
+ try{
+  const v=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const fs=await v.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  P.det=await v.FaceDetector.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite',delegate:'CPU'},runningMode:'VIDEO',minDetectionConfidence:0.5});
+  return true;
+ }catch(e){console.warn('face detection unavailable',e);return false}
+}
+const AI={none:0,multi:0,turn:0,loud:0};
+function aiTick(){
+ if(!P.det||P.stage!=='run'||P.st?.status!=='run')return;
+ const v=document.querySelector('.selfcam video');if(!v||!v.videoWidth)return;
+ let r;try{r=P.det.detectForVideo(v,performance.now())}catch(_){return}
+ const d=r.detections||[];
+ AI.none=d.length===0?AI.none+1:0;AI.multi=d.length>1?AI.multi+1:0;
+ let turned=false;if(d.length===1&&d[0].keypoints?.length>=3){const [re,le,no]=d[0].keypoints;const mx=(re.x+le.x)/2,ed=Math.abs(re.x-le.x)||0.01;turned=Math.abs(no.x-mx)/ed>0.45}
+ AI.turn=turned?AI.turn+1:0;
+ if(AI.none===4)signal('face','სახე არ ჩანს კადრში');
+ if(AI.multi===2)signal('face','კადრში 2 ან მეტი ადამიანია');
+ if(AI.turn===4)signal('head','თავი დიდხანს მობრუნებულია გვერდზე');
+}
+function micStart(){
+ try{const ac=new (window.AudioContext||window.webkitAudioContext)(),src=ac.createMediaStreamSource(P.cam),an=ac.createAnalyser();an.fftSize=1024;src.connect(an);P.mic={ac,an,buf:new Float32Array(1024)}}catch(_){P.mic=null}
+}
+function micTick(){
+ if(!P.mic||P.stage!=='run'||P.st?.status!=='run')return;
+ try{P.mic.ac.state==='suspended'&&P.mic.ac.resume()}catch(_){}
+ P.mic.an.getFloatTimeDomainData(P.mic.buf);let s=0;for(const x of P.mic.buf)s+=x*x;const rms=Math.sqrt(s/P.mic.buf.length);
+ AI.loud=rms>0.05?AI.loud+1:0;if(AI.loud===6)signal('voice','ისმის საუბარი ან ხმა');
+}
+/* every signal: event on the server + a kept frame; repeated signals are spaced out */
+async function signal(kind,txt){
+ if(!P.token||P.stage!=='run'||P.st?.status!=='run'||!STRICT.has(P.st.mode))return;
+ const k=kind+txt;if(now()-(P.lastEv[k]||0)<(kind==='client'?3000:30000))return;P.lastEv[k]=now();
+ P.flash={txt,t:now()};const b=$('#xflash');if(b){b.textContent='დაფიქსირდა: '+txt+'. ინფორმაცია გადაეცა ზედამხედველს.';b.style.display='flex'}
+ try{await rpc('participant_event',{p_token:P.token,p_kind:kind,p_detail:txt});const f=frame(480);if(f)await rpc('participant_frame',{p_token:P.token,p_img:f,p_keep:true})}catch(_){}
+}
+/* ---------- attempt ---------- */
+async function startAttempt(){
+ P.busy=true;P.err='';render();
+ try{
+  const strict=P.info.strict;
+  if(strict){try{await document.documentElement.requestFullscreen?.()}catch(_){}}
+  P.token=await rpc('participant_start',{p_code:P.code,p_device:devId});store.set('tp-token',P.token);
+  if(strict){for(const k of ['face','doc'])if(P.caps[k])await rpc('participant_frame',{p_token:P.token,p_img:P.caps[k],p_keep:true}).catch(()=>{});await rpc('participant_event',{p_token:P.token,p_kind:'id',p_detail:'საწყისი კადრები: სახე და დოკუმენტი (შესადარებლად)'}).catch(()=>{})}
+  await loadState();P.cur=0;P.qc={};await loadQ(0);P.stage='run';
+ }catch(e){P.err=errText(e)}
+ P.busy=false;render();
+}
+async function loadState(){
+ const t0=now();P.st=await rpc('participant_state',{p_token:P.token});P.offset=Date.parse(P.st.server_now)-(t0+now())/2;
+ P.answered=new Set(P.st.answered);
+ if(P.st.mode==='section'){const sec=P.st.sections[P.st.section]||[];const i=P.st.question_ids.indexOf(sec[0]);if(P.cur<i||P.cur>=i+sec.length)P.cur=Math.max(0,i)}
+ if(P.st.mode==='adaptive')P.cur=P.st.count-1;
+}
+async function loadQ(i){
+ if(P.qc[i])return P.qc[i];
+ const qq=await rpc('participant_question',{p_token:P.token,p_index:i});P.qc[i]=qq;
+ if(P.ans[qq.id]===undefined)P.ans[qq.id]=qq.answer;
+ for(const it of P.queue)if(it.q===qq.id)P.ans[qq.id]=it.v;
+ return qq;
+}
+const visibleIdx=()=>{const st=P.st;if(st.mode==='section'){const sec=st.sections[st.section]||[];return sec.map(id=>st.question_ids.indexOf(id))}return [...Array(st.count).keys()]};
+function pRun(){
+ const st=P.st, q=P.qc[P.cur]; if(!q)return '<p class="sub"><span class="spin"></span> იტვირთება…</p>';
+ const idx=visibleIdx(), pos=idx.indexOf(P.cur), last=pos===idx.length-1, strict=STRICT.has(st.mode);
+ const wm=Array(40).fill((st.pid+' · '+st.name+'      ').repeat(6)).join('\n');
+ const chatN=st.chat.filter(m=>m.p).length, fb=P.fb[q.id];
+ const adDone=st.mode==='adaptive'&&st.count>=st.target;
+ return `${st.warning?`<div class="banner warn"><span><b>ზედამხედველი:</b> ${esc(st.warning)}</span><button class="btn sm" data-a="wok">გასაგებია</button></div>`:''}
+ <div class="banner bad" id="xflash" style="display:${P.flash&&now()-P.flash.t<6000?'flex':'none'}">${P.flash?'დაფიქსირდა: '+esc(P.flash.txt)+'. ინფორმაცია გადაეცა ზედამხედველს.':''}</div>
+ ${strict&&!document.fullscreenElement?'<div class="banner info"><span>ტესტი უნდა მიმდინარეობდეს სრულ ეკრანზე.</span><button class="btn sm pri" data-a="fs">სრულ ეკრანზე დაბრუნება</button></div>':''}
+ <div class="xbar"><div style="flex:1 1 14em"><b>${esc(st.test)}</b><div class="sub" style="font-size:13px">${esc(st.name)} · ${MODES[st.mode]}${st.mode==='section'?` · სექცია ${st.section+1}/${st.sections.length}`:''}</div></div>
+ <span class="pill ${P.off?'off':''}" id="xsave">${P.queue.length?`${P.queue.length} პასუხი იგზავნება…`:'ყველა პასუხი შენახულია'}</span>
+ <button class="btn sm" data-a="xchat">ჩატი${chatN?` <span class="badge">${chatN}</span>`:''}</button>
+ ${st.deadline?`<span class="timer" id="xtimer">--:--</span>`:''}<button class="btn pri" data-a="xsubmit">დასრულება</button></div>
+ <div class="xwrap"><nav class="xnav" aria-label="კითხვები">${idx.map((i,n)=>{const qid=st.question_ids[i];return `<button class="${P.answered.has(qid)?'a':''}${i===P.cur?' c':''}${(P.flags||[]).includes(qid)?' fl':''}" data-a="xgo" data-i="${i}"${st.mode==='adaptive'&&i!==P.cur?' disabled':''} aria-label="კითხვა ${n+1}">${n+1}</button>`}).join('')}${st.mode==='adaptive'?Array(Math.max(0,st.target-st.count)).fill('<button disabled>·</button>').join(''):''}</nav>
+ <section class="xq">${strict?`<div class="wm" aria-hidden="true">${esc(wm)}</div>`:''}
+ ${st.status==='paused'?'<div class="over"><div><h2>ტესტი შეჩერებულია ზედამხედველის მიერ</h2><p class="sub">დრო გაჩერებულია. დაელოდეთ ან მიწერეთ ჩატში.</p></div></div>':''}
+ <div class="qwrap"><div class="qmeta" style="margin-bottom:10px"><span>კითხვა ${pos+1} / ${st.mode==='adaptive'?st.target:idx.length}</span><span class="chip">${TYPES[q.type]}</span><span>${q.points} ქულა</span></div>
+ ${renderQ(q,P.ans[q.id],{seed:P.token,ro:!!fb||st.status!=='run',key:fb?.key})}
+ ${fb?`<div class="fb ${fb.ok?'ok':'no'}"><b>${fb.ok?'სწორია':'არასწორია'}</b>${fb.explanation?'<br>'+tex(fb.explanation):''}</div>`:''}
+ <div class="xfoot"><div class="acts">${st.mode==='adaptive'||st.mode==='section'?'':`<button class="btn" data-a="xprev"${pos<=0?' disabled':''}>← წინა</button>`}${st.mode==='adaptive'?'':`<button class="btn" data-a="xflag">${(P.flags||[]).includes(q.id)?'მონიშვნის მოხსნა':'მონიშვნა გადასახედად'}</button>`}</div>
+ <div class="acts">${st.mode==='practice'&&!fb&&!MANUAL.has(q.type)?'<button class="btn dark" data-a="xcheck">პასუხის შემოწმება</button>':''}
+ ${st.mode==='adaptive'?(adDone?'':'<button class="btn pri" data-a="xadnext">შემდეგი →</button>'):last?(st.mode==='section'&&st.section<st.sections.length-1?'<button class="btn pri" data-a="xsecnext">შემდეგი სექცია →</button>':''):'<button class="btn pri" data-a="xnext">შემდეგი →</button>'}</div></div></div></section></div>`;
+}
+let runLoops=false;
+function startRunLoops(){
+ if(runLoops)return;runLoops=true;
+ setInterval(()=>{if(P.stage==='run')tickTimer()},500);
+ setInterval(async()=>{if(P.stage!=='run'||!P.token)return;try{const before=JSON.stringify([P.st.status,P.st.warning,P.st.chat.length,P.st.count,P.st.section]);await loadState();P.off=false;flush();
+  if(['done','terminated'].includes(P.st.status)){await finish(true);return}
+  const after=JSON.stringify([P.st.status,P.st.warning,P.st.chat.length,P.st.count,P.st.section]);if(before!==after&&!document.activeElement?.matches('textarea,input[type=text],input:not([type])'))render()}catch(e){if(isNet(e)){P.off=true;const s=$('#xsave');if(s){s.classList.add('off');s.textContent='კავშირი გაწყდა — პასუხები ინახება ამ კომპიუტერზე'}}}},CFG.pollEverySec*1000);
+ setInterval(async()=>{if(P.stage!=='run'||!P.token||!P.cam||P.st?.status!=='run')return;const f=frame(320);if(f)try{await rpc('participant_frame',{p_token:P.token,p_img:f,p_keep:false})}catch(_){}},CFG.frameEverySec*1000);
+ setInterval(aiTick,1500);setInterval(micTick,500);
+}
+function tickTimer(){
+ const st=P.st;if(!st||!st.deadline)return;
+ let end=Date.parse(st.deadline);if(st.mode==='section'&&st.section_ends_at)end=Math.min(end,Date.parse(st.section_ends_at));
+ if(st.status!=='run')return;
+ const left=Math.max(0,end-(now()+P.offset)),m=Math.floor(left/6e4),s=Math.floor(left%6e4/1e3),el=$('#xtimer');
+ if(el){el.textContent=String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');el.classList.toggle('low',left<6e4)}
+ if(left<=0&&!P.ending){P.ending=true;(async()=>{try{if(st.mode==='section'&&st.section<st.sections.length-1&&Date.parse(st.section_ends_at)<Date.parse(st.deadline)){toast('სექციის დრო ამოიწურა');await flush();await rpc('participant_next_section',{p_token:P.token});P.qc={};await loadState();await loadQ(P.cur);render()}else{toast('დრო ამოიწურა');await finish()}}catch(e){fail(e)}P.ending=false})()}
+}
+function setAns(qid,val){
+ if(P.st?.status!=='run')return;
+ P.ans[qid]=val;P.queue=P.queue.filter(x=>x.q!==qid);P.queue.push({q:qid,v:val});store.set('tp-queue',P.queue);
+ if(!isEmpty(val))P.answered.add(qid);
+ const b=document.querySelector(`.xnav button[data-i="${P.cur}"]`);if(b)b.classList.toggle('a',!isEmpty(val));
+ clearTimeout(P.ft);P.ft=setTimeout(flush,typeof val==='string'?900:150);
+}
+let flushing=null;
+async function flush(){
+ if(flushing)return flushing;
+ flushing=(async()=>{
+  const s=$('#xsave');
+  while(P.queue.length){const it=P.queue[0];
+   try{await rpc('participant_save',{p_token:P.token,p_question:it.q,p_value:it.v});P.queue.shift();store.set('tp-queue',P.queue);P.off=false}
+   catch(e){if(isNet(e)){P.off=true;break}P.queue.shift();store.set('tp-queue',P.queue);toast(errText(e))}}
+  if(s){s.classList.toggle('off',P.off);s.textContent=P.off?`კავშირი გაწყდა — ${P.queue.length} პასუხი შენახულია ამ კომპიუტერზე`:P.queue.length?`${P.queue.length} პასუხი იგზავნება…`:'ყველა პასუხი შენახულია'}
+ })();
+ try{await flushing}finally{flushing=null}
+}
+async function goTo(i){P.cur=i;try{await loadQ(i)}catch(e){fail(e)}render()}
+async function finish(already){
+ try{await flush();P.res=await rpc('participant_submit',{p_token:P.token})}catch(e){if(!already)return fail(e)}
+ P.stage='done';store.del('tp-token');store.del('tp-queue');P.queue=[];
+ if(P.cam){P.cam.getTracks().forEach(t=>t.stop());P.cam=null;document.querySelector('.selfcam')?.remove()}
+ try{document.fullscreenElement&&document.exitFullscreen()}catch(_){}
+ render();
+}
+function pDone(){
+ const r=P.res||{};const term=r.status==='terminated',pct=r.max?Math.max(0,Math.round(r.score/r.max*100)):0;
+ return `<section class="panel" style="max-width:720px;margin:0 auto;text-align:center;padding:32px 22px">
+ <h1>${term?'ტესტი შეწყვიტა ზედამხედველმა':r.mode==='survey'?'გმადლობთ მონაწილეობისთვის':'პასუხები მიღებულია'}</h1>
+ ${r.mode==='survey'?'<p class="sub">პასუხები ინახება ანონიმურად, ქულის გარეშე.</p>':r.max!=null?`<p style="font-size:clamp(44px,8vw,72px);font-weight:700;line-height:1.1;margin:16px 0 4px;font-variant-numeric:tabular-nums">${pct}%</p><p class="sub">${r2(r.score)} / ${r.max} ქულა${r.pending?` · ${r.pending} ღია პასუხი ელოდება შემფასებელს, საბოლოო შედეგი შეიძლება შეიცვალოს`:''}</p>
+ <p style="margin-top:14px">${r.pending?'':pct>=r.pass_pct?'<span class="chip ok">ზღვარი გადალახულია</span>':`<span class="chip">ზღვარი (${r.pass_pct}%) ვერ გადაილახა</span>`}</p>
+ ${r.cert?`<p class="mono" style="margin-top:12px">სერტიფიკატის კოდი: ${esc(r.cert)}</p>`:''}`:''}
+ ${term?'<p class="sub">თუ არ ეთანხმებით გადაწყვეტილებას, შეგიძლიათ გაასაჩივროთ და მოითხოვოთ ჩანაწერის ნახვა.</p>':''}
+ <div class="acts" style="justify-content:center;margin-top:18px"><button class="btn pri" data-a="xout">გასვლა</button></div></section>`;
+}
+function chatModal(){
+ modal(`<h2>ჩატი ზედამხედველთან</h2><div class="chat" style="max-height:300px">${P.st.chat.map(m=>`<div class="msg ${m.p?'':'me'}">${esc(m.b)}</div>`).join('')||'<p class="sub">შეტყობინებები არ არის</p>'}</div><div class="row"><input id="xc-in" style="flex:1" placeholder="შეტყობინება" aria-label="შეტყობინება"><button class="btn dark" data-a="xcsend">გაგზავნა</button></div><div class="foot"><button class="btn" data-a="close">დახურვა</button></div>`);
+}
+
+/* ================= VERIFY ================= */
+let VR=null;
+function vVerify(){return `<section class="panel login"><h1>სერტიფიკატის შემოწმება</h1><form data-f="verify"><label class="f">კოდი<input id="vc" class="mono" placeholder="CRT-…" value="${esc(VR?.code||'')}"></label><button class="btn pri" type="submit">შემოწმება</button></form>
+ ${VR?VR.r?`<div class="banner info" style="margin-top:14px;display:block"><b>ნამდვილია.</b> ${esc(VR.r.name)} · „${esc(VR.r.test)}“ · ${VR.r.pct}% · ${esc(VR.r.date)}</div>`:'<p class="err" style="margin-top:14px">ასეთი სერტიფიკატი ვერ მოიძებნა.</p>':''}<p class="hint" style="margin-top:14px"><a href="#">ტესტზე შესვლა</a></p></section>`}
+
+/* ================= STAFF: auth ================= */
+let AUTHMODE='in';
+async function loadMe(){
+ const {data:{session}}=await sb.auth.getSession();
+ if(!session){ME=null;return}
+ const role=await rpc('staff_role').catch(()=>null);
+ let name='';if(role){const r=await q(sb.from('staff').select('full_name').eq('user_id',session.user.id).maybeSingle()).catch(()=>null);name=r?.full_name||''}
+ ME={user:session.user,role,name};
+ const st=await q(sb.from('settings').select('org_name').maybeSingle()).catch(()=>null);if(st?.org_name)$('#orgname').textContent=st.org_name;
+}
+function vStaffLogin(){
+ if(ME&&!ME.role)return `<section class="panel login"><h1>როლი არ გაქვთ მინიჭებული</h1><p>შესული ხართ როგორც <b>${esc(ME.user.email)}</b>. სთხოვეთ სუპერადმინს, მოგანიჭოთ როლი ამ ელფოსტაზე.</p>
+ <h3 style="margin-top:18px">პირველი გაშვება</h3><p class="hint">თუ სისტემის დამყარებელი ხართ, შეიყვანეთ ერთჯერადი დაყენების კოდი — გახდებით სუპერადმინი.</p>
+ <form data-f="boot"><label class="f">სახელი და გვარი<input id="bn" required></label><label class="f">დაყენების კოდი<input id="bc" class="mono" required></label><button class="btn pri" type="submit">დადასტურება</button></form><p class="hint" style="margin-top:12px"><a href="#" data-a="logout">გასვლა</a></p></section>`;
+ return `<section class="panel login"><h1>${AUTHMODE==='in'?'პერსონალის შესვლა':'რეგისტრაცია'}</h1><p class="sub">ადმინისტრატორი, ავტორი, ზედამხედველი, შემფასებელი</p>
+ <form data-f="auth" style="margin-top:14px"><label class="f">ელფოსტა<input id="ae" type="email" autocomplete="username" required></label><label class="f">პაროლი<input id="ap" type="password" autocomplete="${AUTHMODE==='in'?'current-password':'new-password'}" minlength="8" required></label>
+ <button class="btn pri" type="submit" style="width:100%">${AUTHMODE==='in'?'შესვლა':'ანგარიშის შექმნა'}</button></form>
+ <p class="hint" style="margin-top:12px">${AUTHMODE==='in'?'<a href="#" data-a="authmode">ანგარიში არ გაქვთ? რეგისტრაცია</a>':'<a href="#" data-a="authmode">უკვე გაქვთ ანგარიში? შესვლა</a>'} · <a href="#">მონაწილის შესვლა</a></p></section>`;
+}
+
+/* ================= STAFF: question bank ================= */
+let QS=[];const F={q:'',topic:'',type:'',diff:''};
+const topics=()=>[...new Set(QS.map(q=>q.topic))].sort();
+async function loadQs(){QS=(await q(sb.from('questions').select('*').eq('archived',false).order('updated_at',{ascending:false}))).map(r=>({...fromRow(r),row:r}))}
+function bankList(){
+ const s=F.q.toLowerCase();
+ const L=QS.filter(x=>(!F.topic||x.topic===F.topic)&&(!F.type||x.type===F.type)&&(!F.diff||x.diff==F.diff)&&(!s||(x.text+' '+x.tags.join(' ')+' '+x.topic).toLowerCase().includes(s)));
+ return L.length?L.map(x=>`<article class="qrow"><div class="qmeta"><span class="chip pink">${TYPES[x.type]}</span><span class="chip">${esc(x.topic)}</span><span class="chip ${x.diff===3?'bad':x.diff===2?'warn':'ok'}">${DIFF[x.diff]}</span><span>${x.pts} ქულა · ვერსია ${x.version}</span></div><div class="qtext">${tex(plain(x.text))}</div><div class="tags">${x.tags.map(t=>'#'+esc(t)).join(' ')}</div><div class="ra"><button class="btn sm" data-a="qedit" data-id="${x.id}">რედაქტირება</button><button class="btn sm" data-a="qhist" data-id="${x.id}">ისტორია</button><button class="btn sm bad" data-a="qdel" data-id="${x.id}">არქივში</button></div></article>`).join(''):`<div class="empty">${QS.length?'ფილტრს არცერთი კითხვა არ შეესაბამება.':'ბანკი ცარიელია. დაამატეთ კითხვა ან გამოიყენეთ იმპორტი.'}</div>`;
+}
+async function vBank(){
+ await loadQs();
+ const sel=(id,label,obj,val)=>`<select id="${id}" data-c="bf" aria-label="${label}"><option value="">${label}: ყველა</option>${Object.entries(obj).map(([k,v])=>`<option value="${esc(k)}"${String(val)===String(k)?' selected':''}>${esc(v)}</option>`).join('')}</select>`;
+ return `<div class="head"><div><h1>კითხვების ბანკი</h1><p class="sub">${QS.length} კითხვა · ${topics().length} თემა · სწორი პასუხები მონაწილის ბრაუზერში არასოდეს იგზავნება</p></div>
+ <div class="acts"><button class="btn" data-a="tpl">CSV შაბლონი</button><button class="btn" data-a="import">იმპორტი</button><button class="btn pri" data-a="qedit">ახალი კითხვა</button></div></div>
+ <div class="bar"><input type="search" id="bq" data-c="bf" placeholder="ძებნა ტექსტით, თემით ან თეგით" value="${esc(F.q)}" aria-label="ძებნა">${sel('btopic','თემა',Object.fromEntries(topics().map(t=>[t,t])),F.topic)}${sel('btype','ტიპი',TYPES,F.type)}${sel('bdiff','სირთულე',DIFF,F.diff)}</div>
+ <div id="qlist">${bankList()}</div>`;
+}
+const SPEC={
+ single:['თითო ვარიანტი ახალ ხაზზე; სწორს წინ დაუწერეთ *. გამოკითხვის კითხვას * არ სჭირდება.',x=>x.opts.map((o,i)=>(i===x.ans?'*':'')+o).join('\n'),(s,x)=>{const L=lines(s);x.opts=L.map(l=>l.replace(/^\*\s*/,''));const i=L.findIndex(l=>l.startsWith('*'));x.ans=i<0?null:i;if(x.opts.length<2)throw 'საჭიროა მინიმუმ 2 ვარიანტი'}],
+ multi:['თითო ვარიანტი ახალ ხაზზე; ყველა სწორს წინ *.',x=>x.opts.map((o,i)=>(x.ans.includes(i)?'*':'')+o).join('\n'),(s,x)=>{const L=lines(s);x.opts=L.map(l=>l.replace(/^\*\s*/,''));x.ans=L.map((l,i)=>l.startsWith('*')?i:-1).filter(i=>i>=0);if(x.opts.length<2)throw 'საჭიროა მინიმუმ 2 ვარიანტი';if(!x.ans.length)throw 'მონიშნეთ ერთი სწორი პასუხი მაინც'}],
+ tf:['დაწერეთ: სწორია ან მცდარია',x=>x.ans?'სწორია':'მცდარია',(s,x)=>{x.ans=/^(სწორ|true|1|კი)/i.test(String(s).trim())}],
+ match:['თითო წყვილი ხაზზე: მარცხენა = მარჯვენა',x=>x.pairs.map(p=>p.join(' = ')).join('\n'),(s,x)=>{x.pairs=lines(s).map(l=>l.split('=').map(y=>y.trim()));if(x.pairs.length<2||x.pairs.some(p=>p.length!==2||!p[0]||!p[1]))throw 'ფორმატი: A = B, მინიმუმ 2 წყვილი'}],
+ order:['ელემენტები სწორი თანმიმდევრობით, თითო ხაზზე. მონაწილე მათ არეულად დაინახავს.',x=>x.items.join('\n'),(s,x)=>{x.items=lines(s);if(x.items.length<2)throw 'საჭიროა მინიმუმ 2 ელემენტი'}],
+ cloze:['გამოტოვება იწერება თავად ტექსტში: [[სწორი|მცდარი|მცდარი]]. ეს ველი ცარიელი რჩება.',()=>'',(s,x)=>{if(!blanks(x.text).length)throw 'ტექსტში ჩასვით მინიმუმ ერთი [[სწორი|მცდარი]]'}],
+ numeric:['პასუხი და დასაშვები ცდომილება, მაგ.: 7.07 ± 0.01',x=>x.ans+' ± '+x.tol,(s,x)=>{const m=String(s).replace(/,/g,'.').match(/-?\d+(\.\d+)?/g);if(!m)throw 'მიუთითეთ რიცხვი';x.ans=+m[0];x.tol=m[1]?Math.abs(+m[1]):0}],
+ hotspot:['სწორი წერტილი და რადიუსი (−5…5): x, y, r',x=>[x.x,x.y,x.r].join(', '),(s,x)=>{const m=String(s).match(/-?\d+(\.\d+)?/g);if(!m||m.length<2)throw 'ფორმატი: x, y, r';x.x=+m[0];x.y=+m[1];x.r=m[2]?+m[2]:0.5}],
+ short:['საკვანძო სიტყვები შემფასებლის მინიშნებისთვის, მძიმით (სიტყვის ფუძე საკმარისია)',x=>(x.kw||[]).join(', '),(s,x)=>{x.kw=String(s).split(',').map(y=>y.trim()).filter(Boolean)}],
+ file:['პარამეტრები არ სჭირდება; ფასდება ხელით.',()=>'',()=>{}],
+ code:['1-ლი ხაზი: ფუნქციის სახელი. შემდეგ ტესტები: [არგუმენტები] => მოსალოდნელი (JSON). შემფასებელი ტესტებს ერთი ღილაკით უშვებს.',x=>[x.fn,...(x.tests||[]).map(t=>JSON.stringify(t[0])+' => '+JSON.stringify(t[1]))].join('\n'),(s,x)=>{const L=lines(s);if(!L.length)throw 'მიუთითეთ ფუნქციის სახელი';x.fn=L[0];try{x.tests=L.slice(1).map(l=>{const [a,b]=l.split('=>');return [JSON.parse(a),JSON.parse(b)]})}catch(_){throw 'ტესტის ფორმატი: [1,2] => 3'}if(!x.tests.length)throw 'დაამატეთ მინიმუმ 1 ტესტი'}]
+};
+SPEC.essay=SPEC.short;
+let QE=null;
+function qEdit(id){
+ const x=id?QS.find(y=>y.id===id):{type:'single',topic:topics()[0]||'',diff:2,pts:1,tags:[],text:'',expl:'',opts:['',''],ans:0};
+ QE={id:id||null};let spec='';try{spec=SPEC[x.type][1](x)}catch(_){}
+ modal(`<h2>${id?'კითხვის რედაქტირება':'ახალი კითხვა'}</h2>
+ <div class="row"><label class="f">ტიპი<select id="qe-type" data-c="qe">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}"${k===x.type?' selected':''}>${v}</option>`).join('')}</select></label>
+ <label class="f">თემა<input id="qe-topic" list="qe-tl" value="${esc(x.topic)}" data-c="qe"><datalist id="qe-tl">${topics().map(t=>`<option>${esc(t)}</option>`).join('')}</datalist></label></div>
+ <div class="row"><label class="f">სირთულე<select id="qe-diff">${[1,2,3].map(d=>`<option value="${d}"${d===x.diff?' selected':''}>${DIFF[d]}</option>`).join('')}</select></label><label class="f">ქულა<input id="qe-pts" type="number" min="0.5" step="0.5" value="${x.pts}"></label><label class="f">თეგები<input id="qe-tags" value="${esc(x.tags.join(', '))}" placeholder="მძიმით"></label></div>
+ <label class="f">კითხვის ტექსტი (ფორმულა: $x^2$)<textarea id="qe-text" data-c="qe">${esc(x.text)}</textarea></label>
+ <label class="f">პარამეტრები და სწორი პასუხი<textarea id="qe-spec" data-c="qe" class="mono">${esc(spec)}</textarea></label>
+ <p class="hint" id="qe-hint">${SPEC[x.type][0]}</p>
+ <label class="f">ახსნა (სავარჯიშო რეჟიმში ჩანს)<input id="qe-expl" value="${esc(x.expl)}"></label>
+ <h3>წინასწარი ნახვა</h3><div class="prev" id="qe-prev"></div><p class="err" id="qe-err"></p>
+ <div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" data-a="qsave">შენახვა</button></div>`,true);
+ qePrev();
+}
+function qeRead(){
+ const x={type:$('#qe-type').value,topic:$('#qe-topic').value.trim(),diff:+$('#qe-diff').value,pts:+$('#qe-pts').value||1,tags:$('#qe-tags').value.split(',').map(y=>y.trim()).filter(Boolean),text:$('#qe-text').value.trim(),expl:$('#qe-expl').value.trim()};
+ if(!x.text)throw 'შეიყვანეთ კითხვის ტექსტი';if(!x.topic)throw 'მიუთითეთ თემა';
+ SPEC[x.type][2]($('#qe-spec').value,x);return x;
+}
+function qePrev(){$('#qe-hint').textContent=SPEC[$('#qe-type').value][0];try{const x=qeRead(),r=toRow(x);$('#qe-prev').innerHTML=renderQ({...r,id:'preview'},undefined,{pfx:'pv'});$('#qe-err').textContent=''}catch(e){$('#qe-prev').innerHTML='<p class="sub">შეავსეთ ველები, რომ ნახოთ კითხვა ისე, როგორც მონაწილე დაინახავს.</p>';$('#qe-err').textContent=typeof e==='string'?e:''}}
+async function qSave(){
+ let x;try{x=qeRead()}catch(e){$('#qe-err').textContent=typeof e==='string'?e:'შეცდომა';return}
+ const r=toRow(x);r.updated_by=ME.user.id;r.updated_at=new Date().toISOString();
+ try{
+  if(QE.id){const old=QS.find(y=>y.id===QE.id).row;await q(sb.from('question_history').insert({question_id:old.id,version:old.version,snapshot:old,changed_by:ME.user.id}));r.version=old.version+1;await q(sb.from('questions').update(r).eq('id',QE.id))}
+  else await q(sb.from('questions').insert(r));
+  await audit(`კითხვა ${QE.id?'განახლდა':'დაემატა'}: ${plain(x.text).slice(0,60)}`);
+  close();render();toast('კითხვა შენახულია');
+ }catch(e){$('#qe-err').textContent=errText(e)}
+}
+const CSV_TPL='ტიპი;თემა;სირთულე;ქულა;ტექსტი;პარამეტრები\nsingle;მათემატიკა;1;1;რას უდრის $3^2$?;6|*9|12\nmulti;ინფორმატიკა;2;1;რომელია ოპერაციული სისტემა?;*Windows|Excel|*Linux\ntf;ზოგადი უნარები;1;1;დედამიწა მზის გარშემო ბრუნავს.;სწორია\nnumeric;მათემატიკა;2;1;რას უდრის 15% 200-დან?;30 ± 0\nmatch;ინფორმატიკა;2;1;შეუსაბამეთ;CPU = პროცესორი|RAM = მეხსიერება\norder;ზოგადი უნარები;2;1;დაალაგეთ ზრდადობით;1|5|10\ncloze;ზოგადი უნარები;1;1;მზე ამოდის [[აღმოსავლეთით|დასავლეთით]].;\nessay;ზოგადი უნარები;3;5;აღწერეთ თქვენი მიზნები.;მიზან, გეგმ';
+let IMP=[];
+function parseCSV(txt){
+ const out=[],errs=[];
+ lines(txt).forEach((l,n)=>{const c=l.split(';');if(n===0&&/ტიპი|type/i.test(c[0]))return;
+  const x={type:(c[0]||'').trim(),topic:(c[1]||'').trim()||'ზოგადი',diff:Math.min(3,Math.max(1,+c[2]||2)),pts:+c[3]||1,text:(c[4]||'').trim(),tags:['იმპორტი'],expl:''};
+  try{if(!TYPES[x.type])throw `უცნობი ტიპი „${x.type}“`;if(!x.text)throw 'ცარიელი ტექსტი';SPEC[x.type][2]((c[5]||'').split('|').join('\n'),x);out.push(x)}catch(e){errs.push(`ხაზი ${n+1}: ${e}`)}});
+ return {out,errs};
+}
+function parseGIFT(txt){
+ const out=[],errs=[];
+ String(txt).split(/\n\s*\n/).map(b=>b.trim()).filter(b=>b&&!b.startsWith('//')).forEach((b,n)=>{
+  const m=b.match(/^(?:::(.*?)::)?([\s\S]*?)\{([\s\S]*)\}\s*$/);if(!m){errs.push(`ბლოკი ${n+1}: {…} ვერ მოიძებნა`);return}
+  const body=m[3].trim(),x={topic:'GIFT იმპორტი',diff:2,pts:1,text:m[2].trim(),tags:['GIFT'],expl:''};
+  if(/^(T|TRUE|F|FALSE)$/i.test(body)){x.type='tf';x.ans=/^T/i.test(body)}
+  else if(body.startsWith('#')){x.type='numeric';const [a,t]=body.slice(1).split(':');x.ans=+a;x.tol=+t||0}
+  else{const parts=body.match(/[=~][^=~]+/g)||[];x.opts=parts.map(p=>p.slice(1).trim());const c=parts.map((p,i)=>p[0]==='='?i:-1).filter(i=>i>=0);
+   if(parts.some(p=>p.includes('->'))){x.type='match';x.pairs=x.opts.map(o=>o.split('->').map(y=>y.trim()))}else if(c.length>1){x.type='multi';x.ans=c}else{x.type='single';x.ans=c[0]??0}}
+  out.push(x)});
+ return {out,errs};
+}
+function impPrev(){
+ const r=($('#imp-fmt').value==='gift'?parseGIFT:parseCSV)($('#imp-txt').value);IMP=r.out;
+ $('#imp-res').innerHTML=`<p><b>${r.out.length}</b> კითხვა მზადაა${r.errs.length?`, <span class="err">${r.errs.length} შეცდომა</span>`:''}</p>${r.errs.map(e=>`<div class="err">${esc(e)}</div>`).join('')}${r.out.slice(0,4).map(x=>`<div class="ev"><span>${tex(plain(x.text))}</span><span class="chip">${TYPES[x.type]}</span></div>`).join('')}`;
+ $('#imp-go').disabled=!r.out.length;
+}
+async function audit(action){try{await sb.from('audit_log').insert({actor:ME.user.id,actor_label:ME.name||ME.user.email,action})}catch(_){}}
+
+/* ================= STAFF: tests ================= */
+let TS=[];
+async function vTests(){
+ [TS]=await Promise.all([q(sb.from('tests').select('*').order('updated_at',{ascending:false})),loadQs()]);
+ const pool=r=>{const a=QS.filter(x=>x.topic===r.topic);return {all:a.length,hard:a.filter(x=>x.diff===3).length,need:Math.round(r.count*r.hardPct/100)}};
+ return `<div class="head"><div><h1>ტესტები</h1><p class="sub">აწყობა ბანკიდან წესებით · ავტორი → რეცენზენტი (სუპერადმინი) → გამოქვეყნება</p></div><div class="acts"><button class="btn pri" data-a="tedit">ახალი ტესტი</button></div></div>
+ ${TS.length?`<div class="grid3">${TS.map(t=>{const tot=t.rules.reduce((m,r)=>m+r.count,0),short=t.rules.some(r=>{const p=pool(r);return p.all<r.count});
+  const flow=t.status==='draft'?`<button class="btn sm" data-a="tstat" data-id="${t.id}" data-s="review">რეცენზიაზე გაგზავნა</button>`:t.status==='review'?(ME.role==='admin'?`<button class="btn sm pri" data-a="tstat" data-id="${t.id}" data-s="published">დამტკიცება</button><button class="btn sm" data-a="tstat" data-id="${t.id}" data-s="draft">დაბრუნება</button>`:'<span class="sub">ელოდება რეცენზენტს</span>'):`<button class="btn sm" data-a="tstat" data-id="${t.id}" data-s="draft">პროექტად დაბრუნება</button>`;
+  return `<article class="panel"><div class="qmeta"><span class="chip ${t.status==='published'?'ok':t.status==='review'?'warn':''}">${STAT[t.status]}</span><span class="chip">${MODES[t.mode]}</span></div><h2 style="margin-top:8px">${esc(t.name)}</h2>
+  <p class="sub">${tot} კითხვა · ${t.mode==='section'?t.rules.length+' სექცია × '+t.section_min+' წთ':t.time_limit_min?t.time_limit_min+' წთ':'დროის გარეშე'} · ზღვარი ${t.pass_pct}%${+t.negative_ratio?' · უარყოფითი ქულა':''}</p>
+  <ul class="chk-list" style="margin:8px 0 12px">${t.rules.map(r=>{const p=pool(r);return `<li><b>${p.all>=r.count&&p.hard>=p.need?'✓':'!'}</b><span>${r.count} — ${esc(r.topic)}${r.hardPct?`, ${r.hardPct}% რთული`:''} <span class="sub">(ბანკში ${p.all}, რთული ${p.hard})</span></span></li>`}).join('')}</ul>
+  ${short?'<p class="err">ბანკში კითხვები არ ჰყოფნის წესს</p>':''}
+  <div class="acts"><button class="btn sm" data-a="tedit" data-id="${t.id}">რედაქტირება</button>${flow}</div></article>`}).join('')}</div>`:'<div class="empty">ტესტი ჯერ არ არის. შექმენით პირველი.</div>'}`;
+}
+function tEdit(id){
+ const t=id?TS.find(x=>x.id===id):{name:'',mode:'exam',time_limit_min:30,section_min:5,rules:[{topic:topics()[0]||'',count:5,hardPct:20}],shuffle_questions:true,shuffle_options:true,negative_ratio:0,pass_pct:60,max_attempts:1,weights:{...W0},threshold_yellow:30,threshold_red:70};
+ const rr=r=>`<div class="row" data-rule><label class="f">თემა<select class="ru-t">${[...new Set([...topics(),r.topic])].filter(Boolean).map(x=>`<option${x===r.topic?' selected':''}>${esc(x)}</option>`).join('')}</select></label><label class="f">რაოდენობა<input class="ru-c" type="number" min="1" value="${r.count}"></label><label class="f">რთული %<input class="ru-h" type="number" min="0" max="100" value="${r.hardPct}"></label><button class="btn sm bad" data-a="rdel" aria-label="წესის წაშლა">✕</button></div>`;
+ modal(`<h2>${id?'ტესტის პარამეტრები':'ახალი ტესტი'}</h2><input type="hidden" id="te-id" value="${esc(id||'')}">
+ <label class="f">სახელი<input id="te-name" value="${esc(t.name)}" placeholder="მაგ. საბოლოო გამოცდა"></label>
+ <div class="row"><label class="f">რეჟიმი<select id="te-mode">${Object.entries(MODES).map(([k,v])=>`<option value="${k}"${k===t.mode?' selected':''}>${v}</option>`).join('')}</select></label><label class="f">საერთო დრო (წთ, 0 = გარეშე)<input id="te-time" type="number" min="0" value="${t.time_limit_min}"></label><label class="f">სექციის დრო (წთ)<input id="te-sec" type="number" min="1" value="${t.section_min}"></label></div>
+ <h3>აწყობის წესები</h3><p class="hint">სექციურ რეჟიმში თითო წესი ერთი სექციაა. ადაპტიურში — ჯამი არის კითხვების რაოდენობა.</p><div id="te-rules">${t.rules.map(rr).join('')}</div><button class="btn sm" data-a="radd">+ წესი</button>
+ <h3 style="margin-top:16px">წესები ტესტზე</h3>
+ <div class="row"><label class="chk"><input type="checkbox" id="te-sq"${t.shuffle_questions?' checked':''}> კითხვების შემთხვევითი რიგი</label><label class="chk"><input type="checkbox" id="te-so"${t.shuffle_options?' checked':''}> პასუხების შემთხვევითი რიგი</label><label class="chk"><input type="checkbox" id="te-neg"${+t.negative_ratio?' checked':''}> უარყოფითი ქულა (−25%)</label></div>
+ <div class="row"><label class="f">გამსვლელი ზღვარი %<input id="te-pass" type="number" min="0" max="100" value="${t.pass_pct}"></label><label class="f">მცდელობები (0 = შეუზღუდავი)<input id="te-att" type="number" min="0" value="${t.max_attempts}"></label></div>
+ <h3 style="margin-top:8px">რისკის წონები და ზღვრები</h3><p class="hint">თითო სიგნალი ამ წონით ემატება რისკის ქულას (0–100)</p>
+ <div class="row">${Object.keys(W0).map(k=>`<label class="f">${SIG[k]}<input type="number" min="0" max="100" id="te-w-${k}" value="${t.weights[k]??W0[k]}"></label>`).join('')}</div>
+ <div class="row"><label class="f">ყვითელი ზღვარი<input id="te-ty" type="number" value="${t.threshold_yellow}"></label><label class="f">წითელი ზღვარი<input id="te-tr" type="number" value="${t.threshold_red}"></label></div>
+ <p class="err" id="te-err"></p><div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" data-a="tsave">შენახვა</button></div>`,true);
+ $('#te-rules').dataset.tpl=rr({topic:topics()[0]||'',count:3,hardPct:0});
+}
+async function tSave(){
+ const id=$('#te-id').value,name=$('#te-name').value.trim();if(!name){$('#te-err').textContent='შეიყვანეთ სახელი';return}
+ const rules=[...document.querySelectorAll('#te-rules [data-rule]')].map(r=>({topic:r.querySelector('.ru-t').value,count:Math.max(1,+r.querySelector('.ru-c').value||1),hardPct:Math.min(100,Math.max(0,+r.querySelector('.ru-h').value||0))}));
+ if(!rules.length||rules.some(r=>!r.topic)){$('#te-err').textContent='დაამატეთ წესი თემით (ჯერ კითხვები ბანკში)';return}
+ const t={name,mode:$('#te-mode').value,time_limit_min:+$('#te-time').value||0,section_min:+$('#te-sec').value||5,rules,shuffle_questions:$('#te-sq').checked,shuffle_options:$('#te-so').checked,negative_ratio:$('#te-neg').checked?0.25:0,pass_pct:+$('#te-pass').value||0,max_attempts:+$('#te-att').value||0,weights:Object.fromEntries(Object.keys(W0).map(k=>[k,+$('#te-w-'+k).value||0])),threshold_yellow:+$('#te-ty').value||30,threshold_red:+$('#te-tr').value||70,updated_at:new Date().toISOString()};
+ try{if(id)await q(sb.from('tests').update(t).eq('id',id));else await q(sb.from('tests').insert({...t,created_by:ME.user.id}));await audit(`ტესტი „${name}“ ${id?'განახლდა':'შეიქმნა'}`);close();render()}catch(e){$('#te-err').textContent=errText(e)}
+}
+
+/* ================= STAFF: sessions ================= */
+let SS=[];
+async function vSessions(){
+ const [ss,ts]=await Promise.all([q(sb.from('sessions').select('*,tests(name,mode,status),participants(id,full_name,email,code,extra_min,consent_at)').order('starts_at',{ascending:false})),q(sb.from('tests').select('id,name,mode,status'))]);
+ SS=ss;TS=ts;
+ const used=new Set((await q(sb.from('attempts').select('participant_id,status'))).map(a=>a.participant_id+':'+a.status));
+ const st=pid=>used.has(pid+':done')?'<span class="chip ok">დასრულებული</span>':used.has(pid+':terminated')?'<span class="chip bad">შეწყვეტილი</span>':used.has(pid+':run')||used.has(pid+':paused')?'<span class="chip warn">მიმდინარე</span>':'<span class="chip">მოლოდინში</span>';
+ return `<div class="head"><div><h1>სესიები და მონაწილეები</h1><p class="sub">დაგეგმვა, მასობრივი იმპორტი, ერთჯერადი კოდები, ინდივიდუალური დამატებითი დრო</p></div><div class="acts"><button class="btn pri" data-a="snew"${TS.some(t=>t.status==='published')?'':' disabled title="ჯერ გამოაქვეყნეთ ტესტი"'}>ახალი სესია</button></div></div>
+ ${SS.length?SS.map(s=>`<section class="panel" style="margin-bottom:14px"><div class="head" style="margin-bottom:8px"><div><h2 style="margin:0">${esc(s.name)}</h2><p class="sub">${esc(s.tests?.name)} · ${MODES[s.tests?.mode]||''} · ${fmt(s.starts_at)} · ${s.duration_min} წთ · შესვლის ფანჯარა ${s.entry_window_min} წთ${s.group_name?' · '+esc(s.group_name):''}</p></div>
+ <div class="acts"><button class="btn sm" data-a="pimp" data-id="${s.id}">მონაწილეების დამატება</button><button class="btn sm" data-a="pcsv" data-id="${s.id}">კოდები (CSV)</button><button class="btn sm" data-a="pprint" data-id="${s.id}">კოდების ბარათები</button><button class="btn sm bad" data-a="sdel" data-id="${s.id}">წაშლა</button></div></div>
+ ${s.participants.length?`<div class="scroll"><table class="t stack"><thead><tr><th>მონაწილე</th><th>ელფოსტა</th><th>კოდი</th><th>დამატებითი დრო (წთ)</th><th>სტატუსი</th></tr></thead><tbody>${s.participants.sort((a,b)=>a.full_name.localeCompare(b.full_name,'ka')).map(p=>`<tr><td>${esc(p.full_name)}</td><td>${esc(p.email||'')}</td><td class="mono">${esc(p.code)}</td><td><input type="number" min="0" value="${p.extra_min}" data-c="extra" data-p="${p.id}" aria-label="დამატებითი დრო"></td><td>${st(p.id)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="sub">მონაწილეები ჯერ არ არის.</p>'}</section>`).join(''):'<div class="empty">სესია ჯერ არ არის.</div>'}`;
+}
+
+/* ================= STAFF: monitor ================= */
+const MON={sid:null,sel:null,atts:[],alerted:new Set(),alerts:[],lastEv:0,q:'',filter:'all',sound:store.get('tp-sound',false),test:null};
+async function vMonitor(){
+ SS=await q(sb.from('sessions').select('id,name,starts_at,test_id,tests(name,mode,threshold_yellow,threshold_red)').order('starts_at',{ascending:false}));
+ if(!SS.length)return '<div class="empty">სესია ჯერ არ არის.</div>';
+ if(!MON.sid||!SS.find(s=>s.id===MON.sid)){const today=SS.find(s=>new Date(s.starts_at).toDateString()===new Date().toDateString());MON.sid=(today||SS[0]).id}
+ const s=SS.find(x=>x.id===MON.sid);MON.test=s.tests;
+ setTimeout(()=>{monPoll();polls.push(setInterval(monPoll,4000))});
+ return `<div class="head"><div><h1>ცოცხალი მონიტორინგი</h1><p class="sub">AI მხოლოდ ნიშნავს საეჭვო მომენტებს — გადაწყვეტილებას იღებს ზედამხედველი</p></div>
+ <div class="acts"><select id="msid" data-c="msid" aria-label="სესია">${SS.map(x=>`<option value="${x.id}"${x.id===MON.sid?' selected':''}>${esc(x.name)} · ${fmt(x.starts_at)}</option>`).join('')}</select><label class="chk"><input type="checkbox" data-c="snd"${MON.sound?' checked':''}> ხმოვანი სიგნალი</label></div></div>
+ <div class="kpis" id="mkpi"></div>
+ <div class="grid2"><section class="panel"><div class="bar"><input type="search" data-c="mq" placeholder="მონაწილის ძებნა" value="${esc(MON.q)}" aria-label="ძებნა"><select data-c="mf" aria-label="ფილტრი">${[['all','ყველა'],['r','წითელი'],['y','ყვითელი'],['pause','პაუზაზე'],['off','კამერა/კავშირი შეწყვეტილი']].map(([k,v])=>`<option value="${k}"${MON.filter===k?' selected':''}>${v}</option>`).join('')}</select></div>
+ <div class="seats" id="seats"></div>
+ <div class="legend"><span><i style="background:var(--ok)"></i>ნორმა</span><span><i style="background:var(--warn)"></i>ყურადღება</span><span><i style="background:var(--bad)"></i>მაღალი რისკი</span><span><i style="box-shadow:inset 0 0 0 2px var(--warn)"></i>პაუზა</span><span><i class="cell off" style="display:inline-block"></i>კადრი არ მოდის 60+ წმ</span><span><i style="background:color-mix(in srgb,var(--mute) 35%,transparent)"></i>დასრულებული</span></div></section>
+ <div class="steps"><section class="panel" id="mdet"><h2>მონაწილე</h2><p class="sub">აირჩიეთ ადგილი ბადეზე.</p></section><section class="panel"><h2>შეტყობინებები</h2><div class="feed" id="mfeed"><p class="sub">წითელი შეტყობინებები ჯერ არ არის.</p></div></section></div></div>`;
+}
+const monTh=()=>({y:MON.test?.threshold_yellow??30,r:MON.test?.threshold_red??70});
+const stale=a=>STRICT.has(MON.test?.mode)&&a.status==='run'&&(!a.last_frame_at||now()-Date.parse(a.last_frame_at)>60000)&&now()-Date.parse(a.started_at)>60000;
+function cellCls(a){const th=monTh();let c='cell';if(a.status==='done')c+=' done';else if(a.status==='terminated')c+=' term';else if(a.status==='paused')c+=' pause';else if(stale(a))c+=' off';else c+=a.risk>=th.r?' r':a.risk>=th.y?' y':'';if(MON.sel===a.id)c+=' sel';
+ const f=MON.filter,s=MON.q.toLowerCase(),hit=(f==='all'||(f==='r'&&a.risk>=th.r&&a.status==='run')||(f==='y'&&a.risk>=th.y&&a.risk<th.r)||(f==='pause'&&a.status==='paused')||(f==='off'&&stale(a)))&&(!s||a.name.toLowerCase().includes(s));return c+(hit?'':' dim')}
+async function monPoll(){
+ if(VIEW!=='monitor')return;
+ try{
+  const atts=await q(sb.from('attempts').select('id,status,risk,deadline,started_at,submitted_at,last_frame_at,warning,question_ids,participants(full_name)').eq('session_id',MON.sid).order('started_at'));
+  MON.atts=atts.map(a=>({...a,name:a.participants?.full_name||'?',risk:+a.risk}));
+  const th=monTh();
+  for(const a of MON.atts)if(a.risk>=th.r&&a.status==='run'&&!MON.alerted.has(a.id)){MON.alerted.add(a.id);MON.alerts.unshift({t:now(),id:a.id,name:a.name,txt:'რისკის ქულა '+Math.round(a.risk)});beep()}
+  if(MON.atts.length){const ev=await q(sb.from('events').select('id,attempt_id,kind,detail,weight,at').in('attempt_id',MON.atts.map(a=>a.id)).gt('id',MON.lastEv).order('id').limit(200));
+   for(const e of ev){MON.lastEv=Math.max(MON.lastEv,e.id);if(e.weight>=20){const a=MON.atts.find(x=>x.id===e.attempt_id);MON.alerts.unshift({t:Date.parse(e.at),id:e.attempt_id,name:a?.name||'?',txt:e.detail||SIG[e.kind],ev:e.id})}}
+   if(MON.alerts.length>60)MON.alerts.length=60}
+  monDraw();
+ }catch(e){console.warn(e)}
+}
+function monDraw(){
+ const seats=$('#seats');if(!seats)return;const L=MON.atts,th=monTh();
+ if(seats.children.length!==L.length)seats.innerHTML=L.map(a=>`<button class="${cellCls(a)}" data-a="msel" data-id="${a.id}" title="${esc(a.name)} · რისკი ${Math.round(a.risk)}" aria-label="${esc(a.name)}"></button>`).join('')||'<p class="sub" style="grid-column:1/-1">ამ სესიაზე ჯერ არავინ დაწყებულა.</p>';
+ else L.forEach((a,i)=>{const c=seats.children[i],k=cellCls(a);if(c.className!==k)c.className=k;c.title=a.name+' · რისკი '+Math.round(a.risk)});
+ const run=L.filter(a=>a.status==='run');
+ $('#mkpi').innerHTML=[[L.length,'დაიწყო',''],[run.length,'მიმდინარე',''],[L.filter(a=>a.status==='done').length,'დასრულებული',''],[run.filter(a=>a.risk>=th.y&&a.risk<th.r).length,'ყვითელი','yel'],[run.filter(a=>a.risk>=th.r).length,'წითელი','red'],[L.filter(stale).length,'კამერა არ მოდის','']].map(([n,l,c])=>`<div class="kpi ${c}"><b>${n}</b><span>${l}</span></div>`).join('');
+ $('#mfeed').innerHTML=MON.alerts.length?MON.alerts.slice(0,30).map(al=>`<div class="alert"><div class="row" style="justify-content:space-between"><b>${esc(al.name)}</b><time class="sub">${fmtS(al.t)}</time></div><div>${esc(al.txt)}</div><div class="acts" style="margin-top:6px"><button class="btn sm" data-a="msel" data-id="${al.id}">გახსნა</button>${al.ev?`<button class="btn sm" data-a="fa" data-ev="${al.ev}">ცრუ განგაში</button>`:''}</div></div>`).join(''):'<p class="sub">წითელი შეტყობინებები ჯერ არ არის.</p>';
+ if(MON.sel)monDet();
+}
+async function monDet(){
+ const el=$('#mdet'),a=MON.atts.find(x=>x.id===MON.sel);if(!el||!a)return;
+ const [fr,evs,snaps,chat]=await Promise.all([q(sb.from('attempts').select('last_frame,last_frame_at').eq('id',a.id).single()),q(sb.from('events').select('*').eq('attempt_id',a.id).order('id',{ascending:false}).limit(30)),q(sb.from('snapshots').select('id,img,at').eq('attempt_id',a.id).order('id',{ascending:false}).limit(8)),q(sb.from('chat').select('*').eq('attempt_id',a.id).order('id'))]);
+ if(MON.sel!==a.id||!$('#mdet'))return;
+ const keep=el.querySelector('#mc-in')?.value||'',focus=document.activeElement?.id==='mc-in',th=monTh();
+ const left=a.deadline?Math.max(0,Math.round((Date.parse(a.deadline)-now())/6e4)):null;
+ el.innerHTML=`<div class="head" style="margin-bottom:8px"><div><h2 style="margin:0">${esc(a.name)}</h2><p class="sub">${a.status==='paused'?'პაუზაზე':a.status==='terminated'?'შეწყვეტილი':a.status==='done'?'დასრულებული':'მიმდინარე'}${left!=null&&a.status==='run'?` · დარჩა ${left} წთ`:''} · ბოლო კადრი ${fr.last_frame_at?fmtS(fr.last_frame_at):'—'}</p></div><span class="chip ${riskCls(a.risk,th.y,th.r)}">რისკი ${Math.round(a.risk)}</span></div>
+ ${fr.last_frame?`<img class="video" src="${esc(fr.last_frame)}" alt="ბოლო კადრი">`:'<div class="video" style="display:grid;place-items:center;color:#9ab">კადრი არ არის</div>'}
+ <div class="acts" style="margin-top:10px"><button class="btn sm" data-a="mact" data-k="warn">გაფრთხილება</button><button class="btn sm" data-a="mact" data-k="${a.status==='paused'?'resume':'pause'}">${a.status==='paused'?'გაგრძელება':'პაუზა'}</button><button class="btn sm" data-a="mact" data-k="add_time">+5 წთ</button><button class="btn sm bad" data-a="mact" data-k="terminate"${['done','terminated'].includes(a.status)?' disabled':''}>შეწყვეტა</button></div>
+ ${snaps.length?`<h3 style="margin-top:12px">შენახული კადრები</h3><div class="thumbs">${snaps.map(s=>`<a href="#" data-a="snap" data-src="${esc(s.img)}" title="${fmtS(s.at)}"><img src="${esc(s.img)}" alt="${fmtS(s.at)}"></a>`).join('')}</div>`:''}
+ <h3 style="margin-top:12px">მოვლენები</h3><div style="max-height:160px;overflow:auto">${evs.length?evs.map(e=>`<div class="ev"><span>${esc(e.detail||SIG[e.kind])}${e.false_alarm?' <span class="chip">ცრუ განგაში</span>':''}</span><time>${fmtS(e.at)} · +${+e.weight}</time></div>`).join(''):'<p class="sub">მოვლენები არ არის</p>'}</div>
+ <h3 style="margin-top:12px">ჩატი</h3><div class="chat">${chat.map(m=>`<div class="msg ${m.from_proctor?'me':''}">${esc(m.body)}</div>`).join('')||'<p class="sub" style="margin:0">შეტყობინებები არ არის</p>'}</div>
+ <div class="row"><input id="mc-in" placeholder="შეტყობინება ან გაფრთხილების ტექსტი" value="${esc(keep)}" style="flex:1" aria-label="შეტყობინება"><button class="btn sm dark" data-a="msend">გაგზავნა</button></div>`;
+ if(focus){const i=$('#mc-in');i.focus();i.setSelectionRange(i.value.length,i.value.length)}
+}
+function beep(){if(!MON.sound)return;try{const c=MON.ac||(MON.ac=new (window.AudioContext||window.webkitAudioContext)()),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.value=0.08;o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+0.25)}catch(_){}}
+
+/* ================= STAFF: grading ================= */
+let GQ=[];
+async function vGrading(){
+ const rows=await q(sb.from('answers').select('attempt_id,question_id,value,score,attempts!inner(status,test_id,tests(name)),questions!inner(type,body,points,answer_key,payload)').is('score',null).in('attempts.status',['done','terminated']).in('questions.type',['short','essay','file','code']).limit(60));
+ GQ=rows;
+ const blind=a=>'მონაწილე #'+String(hash(a)%9000+1000);
+ return `<div class="head"><div><h1>ხელით შეფასება</h1><p class="sub">${rows.length}${rows.length===60?'+':''} პასუხი ელოდება · ანონიმური შეფასება · ქულა მაშინვე აისახება შედეგში</p></div></div>
+ ${rows.length?rows.map((r,i)=>{const qq=r.questions,v=r.value,k=qq.answer_key||{};let hint='';
+  if(qq.type==='short'||qq.type==='essay'){const txt=String(v||'').toLowerCase(),words=txt.split(/\s+/).filter(Boolean).length,kw=k.kw||[],hits=kw.filter(w=>txt.includes(w.toLowerCase())).length;hint=`<p class="hint" style="margin:8px 0">${words} სიტყვა${kw.length?` · საკვანძო სიტყვები ${hits}/${kw.length} (${esc(kw.join(', '))})`:''}</p>`}
+  if(qq.type==='code')hint=`<p class="hint" style="margin:8px 0"><button class="btn sm" data-a="grun" data-i="${i}">ტესტების გაშვება (${(k.tests||[]).length})</button> <span id="grun-${i}"></span></p>`;
+  return `<article class="panel" style="margin-bottom:12px"><div class="qmeta"><span class="chip pink">${TYPES[qq.type]}</span><span class="chip">${esc(r.attempts.tests?.name||'')}</span><span>${blind(r.attempt_id)}</span></div>
+ <p style="margin-top:8px"><b>${tex(qq.body)}</b></p>
+ <div class="prev" style="white-space:pre-wrap${qq.type==='code'?';font-family:JetBrains Mono,monospace;font-size:14px':''}">${qq.type==='file'?(v&&v.data?`<a href="${esc(v.data)}" download="${esc(v.name)}">${esc(v.name)}</a> (${Math.round((v.size||0)/1024)} კბ)`:'ფაილი არ ატვირთულა'):esc(v??'— პასუხი არ არის —')}</div>${hint}
+ <div class="row"><label class="f" style="max-width:10em">ქულა (0–${+qq.points})<input type="number" min="0" max="${+qq.points}" step="0.5" id="g-${i}"></label><label class="f">კომენტარი<input id="gc-${i}" placeholder="არასავალდებულო"></label><button class="btn pri" data-a="gsave" data-i="${i}">შენახვა</button></div></article>`}).join(''):'<div class="empty">რიგი ცარიელია. ყველა ღია პასუხი შეფასებულია.</div>'}`;
+}
+
+/* ================= STAFF: results ================= */
+let RT=null,RS=null;
+const mean=a=>a.reduce((s,x)=>s+x,0)/(a.length||1);
+const corr=(x,y)=>{const mx=mean(x),my=mean(y);let n=0,dx=0,dy=0;for(let i=0;i<x.length;i++){n+=(x[i]-mx)*(y[i]-my);dx+=(x[i]-mx)**2;dy+=(y[i]-my)**2}return dx&&dy?n/Math.sqrt(dx*dy):0};
+async function vResults(){
+ TS=await q(sb.from('tests').select('*').order('updated_at',{ascending:false}));
+ if(!TS.length)return '<div class="empty">ტესტი ჯერ არ არის.</div>';
+ if(!RT||!TS.find(t=>t.id===RT))RT=TS[0].id;const t=TS.find(x=>x.id===RT);
+ const atts=await q(sb.from('attempts').select('id,status,score,max_score,risk,started_at,submitted_at,participants(full_name,email),sessions(name),answers(question_id,score)').eq('test_id',RT).in('status',['done','terminated']).order('submitted_at',{ascending:false}));
+ const rows=atts.map(a=>{const pend=a.answers.filter(x=>x.score==null).length;const pct=a.max_score?Math.max(0,a.score/a.max_score*100):0;return {a,pct,pend:t.mode==='survey'?0:pend}});
+ const pcts=rows.map(r=>r.pct).sort((x,y)=>x-y),avg=mean(pcts),sd=Math.sqrt(mean(pcts.map(x=>(x-avg)**2))),pass=rows.filter(r=>r.pct>=t.pass_pct&&!r.pend&&r.a.status==='done').length;
+ const qids=[...new Set(atts.flatMap(a=>a.answers.map(x=>x.question_id)))];
+ const qrows=qids.length?await q(sb.from('questions').select('id,body,type,points').in('id',qids)):[];
+ const items=qrows.map(qq=>{const rs=rows.filter(r=>r.a.answers.some(x=>x.question_id===qq.id&&x.score!=null));const xs=rs.map(r=>Math.max(0,r.a.answers.find(x=>x.question_id===qq.id).score)/qq.points),ys=rs.map(r=>r.pct);return {qq,n:rs.length,p:mean(xs),d:corr(xs,ys)}}).filter(i=>i.n>2).sort((a,b)=>a.d-b.d);
+ RS={t,rows,items};
+ const bins=Array(10).fill(0);pcts.forEach(p=>bins[Math.min(9,Math.floor(p/10))]++);const bm=Math.max(1,...bins);
+ return `<div class="head"><div><h1>${rows.length&&t.mode!=='survey'?`საშუალო ${Math.round(avg)}%, გავიდა ${pass} / ${rows.length}`:'შედეგები'}</h1><p class="sub">${esc(t.name)} · ზღვარი ${t.pass_pct}%</p></div>
+ <div class="acts"><select data-c="rt" aria-label="ტესტი">${TS.map(x=>`<option value="${x.id}"${x.id===RT?' selected':''}>${esc(x.name)}</option>`).join('')}</select><button class="btn" data-a="rcsv"${rows.length?'':' disabled'}>შედეგები (CSV)</button><button class="btn" data-a="icsv"${items.length?'':' disabled'}>კითხვების ანალიზი (CSV)</button></div></div>
+ ${rows.length?`<div class="kpis"><div class="kpi"><b>${rows.length}</b><span>მცდელობა</span></div><div class="kpi"><b>${Math.round(avg)}%</b><span>საშუალო</span></div><div class="kpi"><b>${Math.round(pcts[Math.floor(pcts.length/2)])}%</b><span>მედიანა</span></div><div class="kpi"><b>${Math.round(sd)}</b><span>სტანდ. გადახრა</span></div><div class="kpi grn"><b>${Math.round(pass/rows.length*100)}%</b><span>გასვლის მაჩვენებელი</span></div><div class="kpi yel"><b>${rows.filter(r=>r.pend).length}</b><span>ელოდება შეფასებას</span></div></div>
+ <div class="grid2"><section class="panel"><h2>ქულების განაწილება</h2><div class="hist">${bins.map((b,i)=>`<div class="hrow"><span>${i*10}–${i*10+10}%</span><div class="hbar"><i class="${i*10>=t.pass_pct?'p':''}" style="width:${b/bm*100}%"></i></div><span class="n">${b}</span></div>`).join('')}</div><p class="hint" style="margin:10px 0 0">ლურჯი: ზღვარს ზემოთ</p></section>
+ <section class="panel"><h2>კითხვების ანალიზი</h2><p class="hint">p = სწორად გაცემის წილი; r = კავშირი საერთო ქულასთან. r &lt; 0.2 მოითხოვს გადახედვას. საჭიროა მინიმუმ 3 პასუხი.</p><div class="scroll" style="max-height:330px;overflow:auto"><table class="t"><thead><tr><th>კითხვა</th><th class="n">n</th><th class="n">p</th><th class="n">r</th></tr></thead><tbody>${items.map(i=>`<tr><td>${tex(plain(i.qq.body)).slice(0,400)} ${i.d<0.2?'<span class="chip bad">გადასახედი</span>':''}</td><td class="n">${i.n}</td><td class="n">${i.p.toFixed(2)}</td><td class="n">${i.d.toFixed(2)}</td></tr>`).join('')||'<tr><td colspan="4" class="sub">მონაცემები ჯერ არ ჰყოფნის</td></tr>'}</tbody></table></div></section></div>
+ <section class="panel" style="margin-top:18px"><h2>მონაწილეები</h2><div class="scroll"><table class="t stack"><thead><tr><th>მონაწილე</th><th>სესია</th><th>დასრულდა</th><th class="n">ქულა</th><th class="n">%</th><th>სტატუსი</th><th class="n">რისკი</th><th></th></tr></thead><tbody>${rows.sort((a,b)=>b.pct-a.pct).map((r,i)=>`<tr><td>${esc(t.mode==='survey'?'ანონიმური':r.a.participants?.full_name)}</td><td>${esc(r.a.sessions?.name||'')}</td><td>${fmt(r.a.submitted_at)}</td><td class="n">${r2(+r.a.score)} / ${+r.a.max_score}</td><td class="n">${Math.round(r.pct)}</td><td>${r.a.status==='terminated'?'<span class="chip bad">შეწყვეტილი</span>':r.pend?'<span class="chip warn">შეფასების მოლოდინში</span>':r.pct>=t.pass_pct?'<span class="chip ok">გავიდა</span>':'<span class="chip">ვერ გავიდა</span>'}</td><td class="n"><span class="chip ${riskCls(+r.a.risk,t.threshold_yellow,t.threshold_red)}">${Math.round(r.a.risk)}</span></td><td><div class="acts"><button class="btn sm" data-a="rep" data-id="${r.a.id}">ანგარიში</button>${!r.pend&&r.pct>=t.pass_pct&&r.a.status==='done'&&t.mode!=='survey'?`<button class="btn sm" data-a="cert" data-id="${r.a.id}">სერტიფიკატი</button>`:''}</div></td></tr>`).join('')}</tbody></table></div></section>`:'<div class="empty">ამ ტესტზე დასრულებული მცდელობა ჯერ არ არის.</div>'}`;
+}
+async function report(id){
+ const r=RS.rows.find(x=>x.a.id===id),t=RS.t;
+ modal('<p class="sub"><span class="spin"></span> იტვირთება…</p>',true);
+ try{
+  const [evs,snaps,ans]=await Promise.all([q(sb.from('events').select('*').eq('attempt_id',id).order('id')),q(sb.from('snapshots').select('img,at').eq('attempt_id',id).order('id')),q(sb.from('answers').select('value,score,grader_comment,questions(type,body,points,answer_key,payload)').eq('attempt_id',id))]);
+  await audit(`ნახა ანგარიში და კადრები: ${r.a.participants?.full_name}`);
+  modal(`<h2>${esc(r.a.participants?.full_name)}: ქრონოლოგიური ანგარიში</h2><p class="sub">${esc(t.name)} · დაწყება ${fmt(r.a.started_at)} · დასრულება ${fmt(r.a.submitted_at)} · რისკი ${Math.round(r.a.risk)}</p>
+  <h3>მოვლენები</h3>${evs.map(e=>`<div class="ev"><span>${esc(e.detail||SIG[e.kind])}${e.false_alarm?' <span class="chip">ცრუ განგაში</span>':''}</span><time>${fmtS(e.at)} · +${+e.weight}</time></div>`).join('')||'<p class="sub">მოვლენები არ დაფიქსირებულა</p>'}
+  ${snaps.length?`<h3 style="margin-top:14px">კადრები</h3><div class="thumbs">${snaps.map(s=>`<a href="#" data-a="snap" data-src="${esc(s.img)}"><img src="${esc(s.img)}" alt="${fmtS(s.at)}" title="${fmtS(s.at)}"></a>`).join('')}</div>`:''}
+  <h3 style="margin-top:14px">პასუხები</h3><div class="scroll"><table class="t stack"><thead><tr><th>კითხვა</th><th>პასუხი</th><th>სწორი</th><th class="n">ქულა</th></tr></thead><tbody>${ans.map(x=>`<tr><td>${tex(plain(x.questions.body))}</td><td>${esc(typeof x.value==='object'&&x.value?(x.value.name||JSON.stringify(x.value)):x.value??'—').slice(0,300)}</td><td>${tex(correctText(x.questions))}</td><td class="n">${x.score==null?'—':+x.score} / ${+x.questions.points}${x.grader_comment?`<br><span class="sub">${esc(x.grader_comment)}</span>`:''}</td></tr>`).join('')}</tbody></table></div>
+  <div class="foot"><button class="btn" data-a="close">დახურვა</button></div>`,true);
+ }catch(e){close();fail(e)}
+}
+function cert(id){
+ const r=RS.rows.find(x=>x.a.id===id),t=RS.t,code='CRT-'+id.replace(/-/g,'').slice(0,10).toUpperCase();
+ audit(`გაიცა სერტიფიკატი ${code}: ${r.a.participants?.full_name}`);
+ modal(`<div class="cert"><svg width="44" height="44" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="2" width="24" height="24" rx="3" fill="#0469b8"/><path d="M8 14.5l4 4 8-9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><p class="sub">${esc($('#orgname').textContent)}</p><h2>სერტიფიკატი</h2><p>ადასტურებს, რომ</p><p style="font-size:24px;font-weight:700;margin:6px 0">${esc(r.a.participants?.full_name)}</p><p>წარმატებით ჩააბარა ტესტი „${esc(t.name)}“<br>შედეგი: <b>${Math.round(r.pct)}%</b> · ${new Date(r.a.submitted_at).toLocaleDateString('ka-GE')}</p><p class="mono" style="margin-top:18px">შემოწმების კოდი: ${code}<br><span style="font-size:12px">${esc(location.origin+location.pathname)}#verify</span></p></div>
+ <div class="foot no-print"><button class="btn" data-a="close">დახურვა</button><button class="btn pri" data-a="print">ბეჭდვა / PDF</button></div>`);
+}
+
+/* ================= STAFF: admin ================= */
+async function vAdmin(){
+ const [log,staff,set]=await Promise.all([q(sb.from('audit_log').select('*').order('id',{ascending:false}).limit(300)),q(sb.from('staff').select('*').order('created_at')),q(sb.from('settings').select('*').single())]);
+ return `<div class="head"><div><h1>აუდიტი და მომხმარებლები</h1><p class="sub">ვინ რა შეცვალა და ვინ ნახა ჩანაწერი · როლები · პარამეტრები</p></div></div>
+ <div class="grid2"><section class="panel"><h2>აუდიტის ჟურნალი</h2><div class="scroll" style="max-height:600px;overflow:auto">${log.length?`<table class="t stack"><thead><tr><th>დრო</th><th>ვინ</th><th>ქმედება</th></tr></thead><tbody>${log.map(e=>`<tr><td class="n">${fmt(e.at)}</td><td>${esc(e.actor_label)}</td><td>${esc(e.action)}</td></tr>`).join('')}</tbody></table>`:'<p class="sub">ჩანაწერი ჯერ არ არის</p>'}</div></section>
+ <div class="steps"><section class="panel"><h2>პერსონალი</h2><table class="t"><tbody>${staff.map(s=>`<tr><td>${esc(s.full_name)}</td><td>${ROLES[s.role]}</td></tr>`).join('')}</tbody></table>
+ <h3 style="margin-top:14px">როლის მინიჭება</h3><p class="hint">თანამშრომელი ჯერ თავად დარეგისტრირდება „პერსონალის შესვლა“ გვერდზე, შემდეგ აქ მიანიჭებთ როლს მის ელფოსტაზე.</p>
+ <form data-f="role"><label class="f">ელფოსტა<input id="re" type="email" required></label><label class="f">სახელი და გვარი<input id="rn" required></label><label class="f">როლი<select id="rr">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}<option value="none">როლის მოხსნა</option></select></label><button class="btn pri" type="submit">მინიჭება</button></form></section>
+ <section class="panel"><h2>ორგანიზაცია</h2><form data-f="org"><label class="f">სახელი<input id="on" value="${esc(set.org_name)}"></label><label class="f">ჩანაწერების შენახვის ვადა (დღე)<input id="or" type="number" min="7" value="${set.retention_days}"></label><button class="btn pri" type="submit">შენახვა</button></form></section></div></div>`;
+}
+
+/* ================= events ================= */
+const ACT={
+ mbg:(d,b,e)=>{if(e.target===b)close()},close,reload:()=>location.reload(),print:()=>window.print(),
+ askyes:()=>{const cb=askCb;close();cb&&cb()},
+ logout:async()=>{await sb.auth.signOut();ME=null;location.hash='staff';route()},
+ authmode:()=>{AUTHMODE=AUTHMODE==='in'?'up':'in';render()},
+ /* participant */
+ camon:async()=>{if(await camStart(true)){render();setTimeout(attachVideo,50)}},
+ capface:()=>{const f=frame(480);if(f){P.caps.face=f;render();setTimeout(attachVideo,50)}},
+ capdoc:()=>{const f=frame(640);if(f){P.caps.doc=f;render();setTimeout(attachVideo,50)}},
+ xstart:()=>{try{P.mic?.ac.resume()}catch(_){}startAttempt()},
+ fs:async()=>{try{await document.documentElement.requestFullscreen()}catch(_){}render()},
+ xgo:d=>goTo(+d.i),
+ xnext:()=>{const idx=visibleIdx(),p=idx.indexOf(P.cur);if(p<idx.length-1)goTo(idx[p+1])},
+ xprev:()=>{const idx=visibleIdx(),p=idx.indexOf(P.cur);if(p>0)goTo(idx[p-1])},
+ xflag:()=>{const id=P.qc[P.cur].id;P.flags=(P.flags||[]).includes(id)?P.flags.filter(x=>x!==id):[...(P.flags||[]),id];render()},
+ xcheck:async()=>{const qq=P.qc[P.cur];try{await flush();P.fb[qq.id]=await rpc('participant_check',{p_token:P.token,p_question:qq.id});render()}catch(e){fail(e)}},
+ xadnext:async()=>{try{await flush();await rpc('participant_adaptive_next',{p_token:P.token});await loadState();await loadQ(P.cur);render()}catch(e){fail(e)}},
+ xsecnext:()=>ask('შემდეგ სექციაზე გადასვლა','ამ სექციაში დაბრუნება ვეღარ მოხერხდება.','გადასვლა',async()=>{try{await flush();await rpc('participant_next_section',{p_token:P.token});P.qc={};await loadState();await loadQ(P.cur);render()}catch(e){fail(e)}}),
+ xsubmit:()=>{const un=P.st.question_ids.filter(id=>!P.answered.has(id)).length;ask('ტესტის დასრულება',`${un&&P.st.mode!=='adaptive'?`პასუხგაუცემელია ${un} კითხვა. `:''}დასრულების შემდეგ პასუხებს ვეღარ შეცვლით.`,'დასრულება',()=>finish())},
+ xchat:chatModal,
+ xcsend:async()=>{const v=$('#xc-in').value.trim();if(!v)return;try{await rpc('participant_chat',{p_token:P.token,p_body:v});await loadState();chatModal()}catch(e){fail(e)}},
+ wok:async()=>{try{await rpc('participant_ack_warning',{p_token:P.token});P.st.warning=null;render()}catch(e){fail(e)}},
+ xout:()=>{P.stage='code';P.code='';P.res=null;P.token=null;render()},
+ ord:d=>{const qq=P.qc[P.cur];if(!qq||qq.id!==d.q)return;const items=qq.payload.items;let cur=Array.isArray(P.ans[qq.id])&&P.ans[qq.id].length===items.length?P.ans[qq.id].slice():items.slice();const i=+d.i,j=i+(+d.d);[cur[i],cur[j]]=[cur[j],cur[i]];setAns(qq.id,cur);render()},
+ hot:(d,b,e)=>{if(VIEW!=='exam')return;const svg=b.closest('svg'),r=svg.getBoundingClientRect(),x=Math.round(((e.clientX-r.left)/r.width*12-6)*10)/10,y=-Math.round(((e.clientY-r.top)/r.height*12-6)*10)/10;setAns(d.q,{x,y});render()},
+ /* bank */
+ qedit:d=>qEdit(d.id),qsave:qSave,
+ qhist:async d=>{const x=QS.find(y=>y.id===d.id);const h=await q(sb.from('question_history').select('*').eq('question_id',d.id).order('version',{ascending:false})).catch(()=>[]);modal(`<h2>ცვლილებების ისტორია</h2><p class="sub">მიმდინარე: ვერსია ${x.version} · ${fmt(x.row.updated_at)}</p>${h.map(v=>`<div class="ev"><span><b>ვერსია ${v.version}</b><br><span class="sub">${tex(plain(v.snapshot.body))}</span></span><time>${fmt(v.changed_at)}</time></div>`).join('')||'<p class="sub">წინა ვერსიები არ არის</p>'}<div class="foot"><button class="btn" data-a="close">დახურვა</button></div>`)},
+ qdel:async d=>{try{await q(sb.from('questions').update({archived:true}).eq('id',d.id));await audit('კითხვა გადავიდა არქივში');render();toast('კითხვა არქივშია',async()=>{await sb.from('questions').update({archived:false}).eq('id',d.id);render()})}catch(e){fail(e)}},
+ tpl:()=>download('questions-template.csv',CSV_TPL),
+ import:()=>{modal(`<h2>კითხვების იმპორტი</h2><div class="row"><label class="f">ფორმატი<select id="imp-fmt" data-c="imp"><option value="csv">Excel / CSV (; გამყოფით, UTF-8)</option><option value="gift">GIFT (Moodle)</option></select></label><label class="f">ფაილი<input type="file" accept=".csv,.txt,.gift" data-c="impf"></label></div>
+ <label class="f">ან ჩასვით ტექსტი<textarea id="imp-txt" class="mono" data-c="imp" style="min-height:180px">${esc(CSV_TPL)}</textarea></label><p class="hint">Excel-დან: შეინახეთ როგორც „CSV UTF-8“, გამყოფი წერტილ-მძიმე.</p><div id="imp-res"></div>
+ <div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" id="imp-go" data-a="impgo">დამატება</button></div>`,true);impPrev()},
+ impgo:async()=>{try{await q(sb.from('questions').insert(IMP.map(x=>({...toRow(x),updated_by:ME.user.id}))));await audit(`იმპორტირდა ${IMP.length} კითხვა`);close();render();toast(IMP.length+' კითხვა დაემატა')}catch(e){fail(e)}},
+ /* tests */
+ tedit:d=>tEdit(d.id),tsave:tSave,
+ radd:()=>{const w=$('#te-rules');w.insertAdjacentHTML('beforeend',w.dataset.tpl)},
+ rdel:(d,b)=>b.closest('[data-rule]').remove(),
+ tstat:async d=>{const t=TS.find(x=>x.id===d.id);try{await q(sb.from('tests').update({status:d.s,updated_at:new Date().toISOString()}).eq('id',d.id));await audit(`ტესტი „${t.name}“: ${STAT[d.s]}`);render();toast('სტატუსი: '+STAT[d.s])}catch(e){fail(e)}},
+ /* sessions */
+ snew:()=>{const d=new Date();d.setHours(d.getHours()+1,0,0,0);modal(`<h2>ახალი სესია</h2><form data-f="snew"><label class="f">ტესტი<select id="sn-t">${TS.filter(t=>t.status==='published').map(t=>`<option value="${t.id}">${esc(t.name)} (${MODES[t.mode]})</option>`).join('')}</select></label>
+ <label class="f">სესიის სახელი<input id="sn-n" required placeholder="მაგ. ჯგუფი A — დეკემბერი"></label>
+ <div class="row"><label class="f">დაწყება<input type="datetime-local" id="sn-d" value="${localISO(d)}" required></label><label class="f">ხანგრძლივობა (წთ)<input type="number" id="sn-du" value="40" min="1"></label><label class="f">შესვლის ფანჯარა (წთ)<input type="number" id="sn-w" value="15" min="1"></label></div>
+ <label class="f">ჯგუფი<input id="sn-g"></label><label class="f">მონაწილეები (თითო ხაზზე: სახელი გვარი; ელფოსტა)<textarea id="sn-p" placeholder="ნინო ბერიძე; nino@example.ge"></textarea></label>
+ <p class="hint">სავარჯიშო და გამოკითხვის რეჟიმში შესვლის დრო არ იზღუდება.</p><p class="err" id="sn-err"></p>
+ <div class="foot"><button class="btn" type="button" data-a="close">გაუქმება</button><button class="btn pri" type="submit">შექმნა და კოდების გენერაცია</button></div></form>`)},
+ sdel:d=>ask('სესიის წაშლა','წაიშლება სესია და მისი მონაწილეები. თუ ვინმემ უკვე დაიწყო ტესტი, წაშლა არ მოხერხდება.','წაშლა',async()=>{try{await q(sb.from('sessions').delete().eq('id',d.id));await audit('სესია წაიშალა');render()}catch(e){toast(/foreign|violates/i.test(e.message)?'სესიას უკვე აქვს მცდელობები — წაშლა შეუძლებელია.':errText(e))}},true),
+ pimp:d=>{modal(`<h2>მონაწილეების დამატება</h2><p class="sub">თითო ხაზზე ერთი მონაწილე: სახელი გვარი; ელფოსტა (ელფოსტა არასავალდებულოა). შეგიძლიათ ჩასვათ ორი სვეტი Excel-იდან.</p><textarea id="pi-t" style="min-height:200px" placeholder="ნინო ბერიძე; nino@example.ge"></textarea><div class="foot"><button class="btn" data-a="close">გაუქმება</button><button class="btn pri" data-a="pigo" data-id="${d.id}">დამატება</button></div>`)},
+ pigo:async d=>{const L=parsePeople($('#pi-t').value);if(!L.length)return;try{await insertPeople(d.id,L);await audit(`სესიას დაემატა ${L.length} მონაწილე`);close();render();toast(L.length+' მონაწილე დაემატა')}catch(e){fail(e)}},
+ pcsv:d=>{const s=SS.find(x=>x.id===d.id);download(`codes-${s.name}.csv`,'სახელი;ელფოსტა;კოდი;დამატებითი დრო\n'+s.participants.map(p=>[p.full_name,p.email||'',p.code,p.extra_min].map(csvCell).join(';')).join('\n'))},
+ pprint:d=>{const s=SS.find(x=>x.id===d.id),url=location.origin+location.pathname;modal(`<div class="codes" style="grid-template-columns:repeat(auto-fill,minmax(16em,1fr))">${s.participants.map(p=>`<div class="panel" style="break-inside:avoid"><b>${esc(p.full_name)}</b><p class="sub" style="margin:4px 0">${esc(s.tests?.name)} · ${fmt(s.starts_at)}</p><p class="mono" style="font-size:22px;margin:6px 0">${esc(p.code)}</p><p class="hint" style="margin:0">${esc(url)}</p></div>`).join('')}</div><div class="foot no-print"><button class="btn" data-a="close">დახურვა</button><button class="btn pri" data-a="print">ბეჭდვა</button></div>`,true)},
+ /* monitor */
+ msel:d=>{MON.sel=d.id;monDraw();$('#mdet')?.scrollIntoView({behavior:'smooth',block:'nearest'})},
+ mact:d=>{const a=MON.atts.find(x=>x.id===MON.sel);if(!a)return;const txt=$('#mc-in')?.value.trim();
+  const go=async()=>{try{await rpc('proctor_action',{p_attempt:a.id,p_action:d.k,p_text:d.k==='warn'?(txt||'გთხოვთ, უყურეთ ეკრანს და ნუ ესაუბრებით სხვებს.'):d.k==='add_time'?'5':null});if($('#mc-in'))$('#mc-in').value='';toast('შესრულდა');monPoll()}catch(e){fail(e)}};
+  if(d.k==='terminate')ask('ტესტის შეწყვეტა',`${a.name}: ტესტი შეწყდება და შეფასდება გაცემული პასუხებით. გადაწყვეტილება აისახება აუდიტის ჟურნალში.`,'შეწყვეტა',go,true);else go()},
+ msend:async()=>{const v=$('#mc-in').value.trim();if(!v||!MON.sel)return;try{await q(sb.from('chat').insert({attempt_id:MON.sel,from_proctor:true,body:v}));$('#mc-in').value='';monDet()}catch(e){fail(e)}},
+ fa:async d=>{try{await rpc('proctor_false_alarm',{p_event:+d.ev});MON.alerts=MON.alerts.filter(a=>a.ev!==+d.ev);await audit('ცრუ განგაში მოინიშნა');monPoll()}catch(e){fail(e)}},
+ snap:(d,b,e)=>{e.preventDefault();modal(`<img src="${esc(d.src)}" alt="" style="width:100%;border-radius:6px"><div class="foot"><button class="btn" data-a="close">დახურვა</button></div>`,true)},
+ /* grading */
+ grun:async d=>{const r=GQ[+d.i],k=r.questions.answer_key,el=$('#grun-'+d.i);el.innerHTML='<span class="spin"></span>';const res=await runCode(k,r.value);const n=(k.tests||[]).length;el.textContent=`${res.pass}/${n} ტესტი გავიდა${res.err?' · '+res.err:''}`;const inp=$('#g-'+d.i);if(inp&&!inp.value)inp.value=r2(res.pass/Math.max(1,n)*r.questions.points)},
+ gsave:async d=>{const r=GQ[+d.i],v=parseFloat($('#g-'+d.i).value);if(isNaN(v)){toast('შეიყვანეთ ქულა');return}try{await rpc('grader_score',{p_attempt:r.attempt_id,p_question:r.question_id,p_score:v,p_comment:$('#gc-'+d.i).value.trim()});toast('ქულა შენახულია');render()}catch(e){fail(e)}},
+ /* results */
+ rcsv:()=>{const {t,rows}=RS;download(`results-${t.name}.csv`,'მონაწილე;ელფოსტა;სესია;დასრულდა;ქულა;მაქსიმუმი;პროცენტი;სტატუსი;რისკი\n'+rows.map(r=>[t.mode==='survey'?'ანონიმური':r.a.participants?.full_name,t.mode==='survey'?'':r.a.participants?.email||'',r.a.sessions?.name,fmt(r.a.submitted_at),r2(+r.a.score),+r.a.max_score,Math.round(r.pct),r.a.status==='terminated'?'შეწყვეტილი':r.pend?'მოლოდინში':r.pct>=t.pass_pct?'გავიდა':'ვერ გავიდა',Math.round(r.a.risk)].map(csvCell).join(';')).join('\n'));audit(`შედეგების ექსპორტი: ${t.name}`)},
+ icsv:()=>{const {t,items}=RS;download(`items-${t.name}.csv`,'კითხვა;ტიპი;n;სირთულე p;დისკრიმინაცია r\n'+items.map(i=>[plain(i.qq.body),TYPES[i.qq.type],i.n,i.p.toFixed(2),i.d.toFixed(2)].map(csvCell).join(';')).join('\n'))},
+ rep:d=>report(d.id),cert:d=>cert(d.id)
+};
+function parsePeople(txt){return lines(txt).map(l=>{const c=l.split(/[;\t,]/).map(x=>x.trim());return {full_name:c[0],email:c.find((x,i)=>i>0&&x.includes('@'))||null}}).filter(p=>p.full_name)}
+async function insertPeople(sid,L){for(let tries=0;tries<3;tries++){try{await q(sb.from('participants').insert(L.map(p=>({...p,session_id:sid,code:genCode()}))));return}catch(e){if(!/duplicate|unique/i.test(e.message)||tries===2)throw e}}}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;if(b.tagName==='A'||b.tagName==='BUTTON')e.preventDefault();const f=ACT[b.dataset.a];if(f)f(b.dataset,b,e)});
+document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target.dataset.f;
+ if(f==='code')codeLogin($('#lc').value);
+ if(f==='verify'){const c=$('#vc').value.trim();try{VR={code:c,r:await rpc('verify_certificate',{p_code:c})}}catch(_){VR={code:c,r:null}}render()}
+ if(f==='auth'){const email=$('#ae').value.trim(),password=$('#ap').value;try{if(AUTHMODE==='in'){const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw error}else{const {data,error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname+'#staff'}});if(error)throw error;if(!data.session){modal('<h2>შეამოწმეთ ელფოსტა</h2><p>გამოგიგზავნეთ დადასტურების ბმული. დაადასტურეთ და შემდეგ შედით.</p><div class="foot"><button class="btn" data-a="close">კარგი</button></div>');AUTHMODE='in';render();return}}await loadMe();route()}catch(err){toast(/Invalid login/i.test(err.message)?'ელფოსტა ან პაროლი არასწორია':/confirm/i.test(err.message)?'ჯერ დაადასტურეთ ელფოსტა':errText(err))}}
+ if(f==='boot'){try{await rpc('staff_bootstrap',{p_name:$('#bn').value.trim(),p_code:$('#bc').value.trim()});await loadMe();route()}catch(err){toast(errText(err))}}
+ if(f==='role'){try{const r=await rpc('admin_set_role',{p_email:$('#re').value,p_name:$('#rn').value.trim(),p_role:$('#rr').value});toast('შესრულდა');render()}catch(err){fail(err)}}
+ if(f==='org'){try{await q(sb.from('settings').update({org_name:$('#on').value.trim(),retention_days:+$('#or').value||60}).eq('id',1));$('#orgname').textContent=$('#on').value.trim();await audit('პარამეტრები განახლდა');toast('შენახულია')}catch(err){fail(err)}}
+ if(f==='snew'){const L=parsePeople($('#sn-p').value);try{const s=await q(sb.from('sessions').insert({test_id:$('#sn-t').value,name:$('#sn-n').value.trim(),starts_at:new Date($('#sn-d').value).toISOString(),duration_min:+$('#sn-du').value||40,entry_window_min:+$('#sn-w').value||15,group_name:$('#sn-g').value.trim()}).select().single());if(L.length)await insertPeople(s.id,L);await audit(`სესია დაიგეგმა: ${s.name} (${L.length} მონაწილე)`);close();render()}catch(err){$('#sn-err').textContent=errText(err)}}
+});
+function onField(e){
+ const el=e.target,c=el.dataset?.c;if(!c)return;
+ if(c==='bf'){F.q=$('#bq').value;F.topic=$('#btopic').value;F.type=$('#btype').value;F.diff=$('#bdiff').value;$('#qlist').innerHTML=bankList()}
+ else if(c==='qe')qePrev();
+ else if(c==='imp')impPrev();
+ else if(c==='impf'&&e.type==='change'){const f=el.files[0];if(!f)return;f.text().then(t=>{$('#imp-txt').value=t;if(/\.gift$|\.txt$/i.test(f.name)&&/\{/.test(t))$('#imp-fmt').value='gift';impPrev()})}
+ else if(c==='extra'&&e.type==='change'){q(sb.from('participants').update({extra_min:Math.max(0,+el.value||0)}).eq('id',el.dataset.p)).then(()=>toast('დამატებითი დრო შენახულია'),fail)}
+ else if(c==='msid'){MON.sid=el.value;MON.sel=null;MON.alerts=[];MON.alerted=new Set();MON.lastEv=0;render()}
+ else if(c==='mq'){MON.q=el.value;monDraw()}
+ else if(c==='mf'){MON.filter=el.value;monDraw()}
+ else if(c==='snd'&&e.type==='change'){MON.sound=el.checked;store.set('tp-sound',el.checked);if(el.checked)beep()}
+ else if(c==='rt'){RT=el.value;render()}
+ else if(c==='consent'){P.consent=el.checked;render();setTimeout(attachVideo,50)}
+ else if(c==='ans'){
+  if(VIEW!=='exam'||P.stage!=='run')return;
+  const qq=P.qc[P.cur];if(!qq||qq.id!==el.dataset.q)return;const k=el.dataset.k;let v;
+  if(k==='single')v=+el.value;else if(k==='tf')v=el.value==='true';
+  else if(k==='multi')v=[...document.querySelectorAll(`input[name="${el.name}"]:checked`)].map(x=>+x.value);
+  else if(k==='match'||k==='cloze'){v=Array.isArray(P.ans[qq.id])?P.ans[qq.id].slice():[];v[+el.dataset.i]=el.value}
+  else if(k==='file'){if(e.type!=='change')return;const f=el.files[0];if(!f)return;if(f.size>2*1024*1024){toast('ფაილი 2 მბ-ზე დიდია');el.value='';return}const rd=new FileReader();rd.onload=()=>{setAns(qq.id,{name:f.name,size:f.size,type:f.type,data:rd.result});render()};rd.readAsDataURL(f);return}
+  else{if(e.type==='change')return;v=el.value}
+  setAns(qq.id,v);
+  const wc=document.querySelector(`[data-wc="${qq.id}"]`);if(wc)wc.textContent=String(v).split(/\s+/).filter(Boolean).length;
+ }
+}
+document.addEventListener('input',onField);document.addEventListener('change',onField);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#modal').innerHTML)close();if(P.stage==='run'&&VIEW==='exam'&&STRICT.has(P.st?.mode)&&(e.ctrlKey||e.metaKey)&&['c','v','x','p','s','u'].includes(e.key.toLowerCase())){e.preventDefault();signal('client',`კლავიშები Ctrl+${e.key.toUpperCase()} (დაბლოკილია)`)}});
+/* browser-level signals during a strict exam */
+const strictOn=()=>VIEW==='exam'&&P.stage==='run'&&P.st&&STRICT.has(P.st.mode)&&P.st.status==='run';
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&strictOn())signal('client','ფანჯრის დატოვება (სხვა ჩანართი ან აპლიკაცია)')});
+window.addEventListener('blur',()=>setTimeout(()=>{if(!document.hidden&&strictOn())signal('client','ფოკუსის დაკარგვა (სხვა ფანჯარა)')},60));
+['copy','cut','paste'].forEach(tp=>document.addEventListener(tp,e=>{if(strictOn()){e.preventDefault();signal('client',tp==='paste'?'ჩასმის მცდელობა (დაბლოკილია)':'კოპირების მცდელობა (დაბლოკილია)')}}));
+document.addEventListener('contextmenu',e=>{if(strictOn()){e.preventDefault();signal('client','მარჯვენა ღილაკი (დაბლოკილია)')}});
+document.addEventListener('keyup',e=>{if(e.key==='PrintScreen'&&strictOn()){signal('client','Print Screen');try{navigator.clipboard.writeText('')}catch(_){}}});
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&strictOn()){signal('client','სრული ეკრანიდან გასვლა');render()}});
+window.addEventListener('online',()=>{if(P.stage==='run'){P.off=false;flush()}});
+window.addEventListener('offline',()=>{if(P.stage==='run'){P.off=true;const s=$('#xsave');if(s){s.classList.add('off');s.textContent='კავშირი გაწყდა — პასუხები ინახება ამ კომპიუტერზე'}}});
+window.addEventListener('beforeunload',e=>{if(P.stage==='run'&&P.queue.length){e.preventDefault();e.returnValue=''}});
+window.addEventListener('hashchange',route);
+sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT'){ME=null}});
+(async()=>{try{await loadMe()}catch(_){}route()})();
+}
