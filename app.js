@@ -5,8 +5,9 @@ const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const now=()=>Date.now();
 const r2=x=>Math.round(x*100)/100;
-const fmt=t=>t?new Date(t).toLocaleString('ka-GE',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—';
-const fmtS=t=>new Date(t).toLocaleTimeString('ka-GE',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const MON_KA=['იან','თებ','მარ','აპრ','მაი','ივნ','ივლ','აგვ','სექ','ოქტ','ნოე','დეკ'],p2=n=>String(n).padStart(2,'0');
+const fmt=t=>{if(!t)return '—';const d=new Date(t),y=d.getFullYear()!==new Date().getFullYear()?' '+d.getFullYear():'';return `${d.getDate()} ${MON_KA[d.getMonth()]}${y}, ${p2(d.getHours())}:${p2(d.getMinutes())}`};
+const fmtS=t=>{const d=new Date(t);return `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`};
 const lines=s=>String(s||'').split('\n').map(x=>x.trim()).filter(Boolean);
 const rng=seed=>{let s=(seed%2147483646)+1;return()=>(s=s*16807%2147483647)/2147483647};
 const shuffle=(a,r=Math.random)=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
@@ -17,7 +18,7 @@ const genCode=()=>{const b=new Uint32Array(6);crypto.getRandomValues(b);let c=''
 const isHTML=s=>/<\/?(p|br|b|i|u|s|strong|em|span|div|img|ul|ol|li|font|sub|sup|h[1-6]|table|tbody|thead|tr|td|th|blockquote|mark)\b/i.test(String(s??''));
 const decEnt=s=>{const t=document.createElement('textarea');t.innerHTML=s;return t.value};
 const clean=h=>window.DOMPurify?DOMPurify.sanitize(String(h??''),{FORBID_TAGS:['style','script','form','input','button','textarea','select','iframe','object','embed','link','meta'],FORBID_ATTR:['id','class','name'],ALLOWED_URI_REGEXP:/^(?:https?:|data:image\/(?:png|jpe?g|gif|webp);)/i}):esc(toText(h));
-const toText=h=>{if(!isHTML(h))return String(h??'');const d=new DOMParser().parseFromString(String(h),'text/html');d.querySelectorAll('img').forEach(i=>i.replaceWith(' [სურათი] '));d.querySelectorAll('p,br,li,div').forEach(e=>e.append(' '));return d.body.textContent.replace(/\s+/g,' ').trim()};
+const toText=h=>{if(!isHTML(h))return /&[a-z#0-9]+;/i.test(String(h??''))?decEnt(String(h)):String(h??'');const d=new DOMParser().parseFromString(String(h),'text/html');d.querySelectorAll('img').forEach(i=>i.replaceWith(' [სურათი] '));d.querySelectorAll('p,br,li,div').forEach(e=>e.append(' '));return d.body.textContent.replace(/\s+/g,' ').trim()};
 const mathHTML=h=>h.split(/(<[^>]*>)/g).map(seg=>seg.startsWith('<')?seg:seg.replace(/\$([^$<]+)\$/g,(m,x)=>window.katex?katex.renderToString(decEnt(x),{throwOnError:false}):m)).join('');
 const tex=s=>{s=String(s??'');if(isHTML(s))return `<span class="rich">${mathHTML(clean(s))}</span>`;return s.split(/(\$[^$]+\$)/g).map(p=>/^\$[^$]+\$$/.test(p)&&window.katex?katex.renderToString(p.slice(1,-1),{throwOnError:false}):esc(p)).join('')};
 const blanks=t=>[...String(t).matchAll(/\[\[([^\]]+)\]\]/g)].map(m=>m[1].split('|').map(x=>x.trim()));
@@ -29,7 +30,7 @@ const download=(name,text,type='text/csv;charset=utf-8')=>{const a=document.crea
 const csvCell=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
 
 /* Georgian capitals (Mtavruli) for headings, nav and primary buttons, like mofacademy.ge */
-const CAPSEL='h1,h2,.nav a,.btn.pri,.cap,.kpi span';
+const CAPSEL='h1,h2:not(.nc),.btn.pri,.cap';
 const MT=s=>s.replace(/[ა-ჺჽ-ჿ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0xBC0));
 function caps(root){for(const el of root.querySelectorAll(CAPSEL)){const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())if(!n.parentElement.closest('.katex'))n.nodeValue=MT(n.nodeValue)}}
 new MutationObserver(ms=>{for(const m of ms)for(const n of m.addedNodes)if(n.nodeType===1){if(n.matches?.(CAPSEL))caps(n.parentElement||n);else caps(n)}}).observe(document.body,{childList:true,subtree:true});
@@ -462,8 +463,8 @@ function qCard(x,child){
  const kids=child?[]:QS.filter(y=>y.parent===x.id).sort((a,b)=>a.gpos-b.gpos);
  const prev=plain(x.text),img=/<img/i.test(x.text)||(x.opts||[]).some(o=>/<img/i.test(o));
  return `<article class="qrow${child?' child':''}"><div class="qmeta"><span class="chip pink">${kindLabel(x)}</span>${!F.folder?`<span class="chip">${esc(fname(x.folder))}</span>`:''}${x.type==='info'?'':`<span class="chip ${x.diff===3?'bad':x.diff===2?'warn':'ok'}">${DIFF[x.diff]}</span><span>${x.pts} ქულა</span>`}${kids.length?`<span class="chip ok">ჯგუფი: ${kids.length} მიბმული</span>`:''}${img?'<span class="chip">სურათი</span>':''}</div>
- <div class="qtext">${esc(prev.slice(0,240))}${prev.length>240?'…':''}</div>
- <div class="ra"><button class="btn sm" data-a="qedit" data-id="${x.id}">რედაქტირება</button>${child?'':`<button class="btn sm" data-a="qchild" data-id="${x.id}">+ მიბმული კითხვა</button>`}<button class="btn sm" data-a="qhist" data-id="${x.id}">ისტორია</button><button class="btn sm bad" data-a="qdel" data-id="${x.id}">არქივში</button></div></article>
+ <div class="qtext">${tex(prev.slice(0,240))}${prev.length>240?'…':''}</div>
+ <div class="ra"><button class="btn sm" data-a="qedit" data-id="${x.id}">რედაქტირება</button>${child?'':`<button class="btn sm" data-a="qchild" data-id="${x.id}" title="ამ კითხვას მიბმული კითხვის დამატება">+ მიბმული</button>`}<button class="btn sm ghost" data-a="qhist" data-id="${x.id}">ისტორია</button><button class="btn sm ghost bad" data-a="qdel" data-id="${x.id}">არქივში</button></div></article>
  ${kids.map(k=>qCard(k,true)).join('')}`;
 }
 function bankList(){
@@ -479,7 +480,7 @@ async function vBank(){
  const sel=(id,label,obj,val)=>`<select id="${id}" data-c="bf" aria-label="${label}"><option value="">${label}: ყველა</option>${Object.entries(obj).map(([k,v])=>`<option value="${esc(k)}"${String(val)===String(k)?' selected':''}>${esc(v)}</option>`).join('')}</select>`;
  return `<div class="head"><div><h1>კითხვების ბანკი</h1><p class="sub">${QS.length} კითხვა · ${FD.length} ფოლდერი · სწორი პასუხები მონაწილის ბრაუზერში არასოდეს იგზავნება</p></div>
  <div class="acts"><button class="btn" data-a="tpl">Excel შაბლონი</button><button class="btn" data-a="import">იმპორტი: Word, PDF, Excel</button><button class="btn pri" data-a="qedit">ახალი კითხვა</button></div></div>
- <div class="bank"><aside class="folders panel"><h2>ფოლდერები</h2>
+ <div class="bank"><aside class="folders panel"><h2 class="nc">ფოლდერები</h2>
   <button class="fitem${!F.folder?' on':''}" data-a="fsel" data-id=""><span>ყველა კითხვა</span><b>${QS.length}</b></button>
   ${FD.map(f=>`<button class="fitem${F.folder===f.id?' on':''}" data-a="fsel" data-id="${f.id}"><span>${esc(f.name)}</span><b>${cnt(f.id)}</b></button>`).join('')}
   ${cnt('none')?`<button class="fitem${F.folder==='none'?' on':''}" data-a="fsel" data-id="none"><span>ფოლდერის გარეშე</span><b>${cnt('none')}</b></button>`:''}
@@ -865,7 +866,7 @@ async function monPoll(){
 function monDraw(){
  const seats=$('#seats');if(!seats)return;const L=MON.atts,th=monTh();
  seats.classList.toggle('wall',!!MON.wall);
- if(seats.children.length!==L.length||seats.dataset.wall!==String(!!MON.wall)){seats.dataset.wall=String(!!MON.wall);seats.innerHTML=L.map(a=>`<button class="${cellCls(a)}" data-a="msel" data-id="${a.id}" title="${esc(a.name)} · რისკი ${Math.round(a.risk)}" aria-label="${esc(a.name)}">${MON.wall?`<img alt=""><span>${esc(a.name)}</span>`:''}</button>`).join('')||'<p class="sub" style="grid-column:1/-1">ამ სესიაზე ჯერ არავინ დაწყებულა.</p>'}
+ if(seats.children.length!==L.length||seats.dataset.wall!==String(!!MON.wall)){seats.dataset.wall=String(!!MON.wall);seats.innerHTML=L.map(a=>`<button class="${cellCls(a)}" data-a="msel" data-id="${a.id}" title="${esc(a.name)} · რისკი ${Math.round(a.risk)}" aria-label="${esc(a.name)}">${MON.wall?`<b class="ini" aria-hidden="true">${esc(a.name.split(/\s+/).map(w=>w[0]||'').slice(0,2).join(''))}</b><img alt=""><span>${esc(a.name)}</span>`:''}</button>`).join('')||'<p class="sub" style="grid-column:1/-1">ამ სესიაზე ჯერ არავინ დაწყებულა.</p>'}
  else L.forEach((a,i)=>{const c=seats.children[i],k=cellCls(a);if(c.className!==k)c.className=k;c.title=a.name+' · რისკი '+Math.round(a.risk)});
  if(MON.wall)L.forEach((a,i)=>{const im=seats.children[i]?.querySelector('img');if(im&&MON.thumbs[a.id]&&im.src!==MON.thumbs[a.id])im.src=MON.thumbs[a.id]});
  const run=L.filter(a=>a.status==='run');
