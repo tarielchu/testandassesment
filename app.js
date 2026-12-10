@@ -620,7 +620,7 @@ async function qSave(){
 let IMP=[];
 const LIBS={mammoth:'https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js',xlsx:'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',pdf:'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.min.mjs',pdfw:'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.6.82/build/pdf.worker.min.mjs'};
 const loadJS=src=>new Promise((res,rej)=>{if(document.querySelector(`script[src="${src}"]`))return res();const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej('ბიბლიოთეკა ვერ ჩაიტვირთა. შეამოწმეთ ინტერნეტი.');document.head.append(s)});
-const IMP_HELP=`<p><b>Word, PDF ან ტექსტი.</b> თითო კითხვა იწყება ნომრით, ვარიანტები ასოთი. სწორ ვარიანტს წინ დაუწერეთ <b>*</b>, ან კითხვის ბოლოს დაწერეთ „პასუხი: ბ“. რამდენიმე სწორის შემთხვევაში: „პასუხი: ა, გ“. ვარიანტების გარეშე კითხვა ღია კითხვა იქნება.</p>
+const IMP_HELP=`<p><b>Word, PDF ან ტექსტი.</b> თითო კითხვა იწყება ნომრით, ვარიანტები ასოთი. სწორ ვარიანტს წინ დაუწერეთ <b>*</b>, ან კითხვის ბოლოს დაწერეთ „პასუხი: ბ“. Word-ში სწორი ვარიანტის <u>ხაზგასმაც</u> (underline) საკმარისია. ასევე ამოიცნობა ფორმატი, სადაც კითხვის ნომერი ცალკე ხაზზეა, ვარიანტები კი დანომრილია 1., 2., 3. რამდენიმე სწორის შემთხვევაში: „პასუხი: ა, გ“. ვარიანტების გარეშე კითხვა ღია კითხვა იქნება.</p>
 <pre>1. რას უდრის 2+2?
 ა) 3
 *ბ) 4
@@ -654,12 +654,16 @@ function stripLead(html,re){
 }
 const diffOf=v=>{v=String(v).toLowerCase();return /^(1|მარტ|easy)/.test(v)?1:/^(3|რთ|hard)/.test(v)?3:2};
 const ansIdx=(s,n)=>[...new Set(String(s).split(/[,\s;]+/).filter(Boolean).map(c=>/^\d+$/.test(c)?+c-1:letterIdx(c[0])).filter(i=>i>=0&&i<n))];
+/* an option whose whole text is underlined, bold or highlighted in Word counts as the correct answer */
+function fmtMarked(h){if(!/<(u|strong|b|mark)\b/i.test(h))return false;const d=new DOMParser().parseFromString('<div>'+h+'</div>','text/html').body.firstChild,all=d.textContent.replace(/\s+/g,'').length;let m=0;d.querySelectorAll('u,strong,b,mark').forEach(e=>{if(!e.parentElement.closest('u,strong,b,mark'))m+=e.textContent.replace(/\s+/g,'').length});return all>0&&m/all>=0.8}
+const unmark=h=>h.replace(/<\/?(u|mark)\b[^>]*>/gi,'');
 function parseLines(L){
- const hasNum=L.some(l=>!l.depth&&QRE.test(l.text)),out=[],errs=[];let cur=null,grp=null,last=null;
+ const hasNum=L.some(l=>!l.depth&&QRE.test(l.text)),out=[],errs=[];let cur=null,grp=null,last=null,pend=false;
  const pushQ=x=>{if(grp&&(grp.left==null||grp.left>0)){grp.item.children.push(x);if(grp.left!=null&&--grp.left===0)grp=null}else out.push(x)};
  for(const l of L){
   const t=(l.text||'').trim();if(!t&&!/<img|<table/i.test(l.html))continue;
   if(/^[-–—_]{3,}$/.test(t)){grp=null;cur=null;continue}
+  if(/^\d{1,3}[.)]?$/.test(t)){pend=true;continue}
   let m;
   if(m=t.match(IRE)){cur={kind:'info',text:stripLead(l.html,IRE),children:[]};out.push(cur);grp={item:cur,left:m[2]?+m[2]:null};last='i';continue}
   if(cur&&cur.kind==='q'){
@@ -667,10 +671,11 @@ function parseLines(L){
    if(m=t.match(PRE)){cur.pts=+m[2].replace(',','.');continue}
    if(m=t.match(DRE)){cur.diff=diffOf(m[2]);continue}
   }
-  const isQ=hasNum?(!l.depth&&QRE.test(t)):(l.depth===1||(!l.depth&&QRE.test(t)));
-  const isO=!isQ&&cur&&cur.kind==='q'&&(ORE.test(t)||(hasNum?l.depth>=1:l.depth>=2));
-  if(isQ){cur={kind:'q',text:QRE.test(t)?stripLead(l.html,QRE):l.html,opts:[],ans:[]};pushQ(cur);last='q';continue}
-  if(isO){let h=ORE.test(t)?stripLead(l.html,ORE):l.html,ok=/^\s*\*/.test(t);if(toText(h).trim().startsWith('*')){ok=true;h=stripLead(h,/^\s*\*\s*/)}
+  const mk=cur&&cur.kind==='q'&&cur.marker;
+  const isQ=pend||(!mk&&(hasNum?(!l.depth&&QRE.test(t)):(l.depth===1||(!l.depth&&QRE.test(t)))));
+  const isO=!isQ&&cur&&cur.kind==='q'&&(ORE.test(t)||(mk&&QRE.test(t))||(hasNum?l.depth>=1:l.depth>=2));
+  if(isQ){cur={kind:'q',text:QRE.test(t)?stripLead(l.html,QRE):l.html,opts:[],ans:[],marker:pend};pend=false;pushQ(cur);last='q';continue}
+  if(isO){let h=ORE.test(t)?stripLead(l.html,ORE):mk&&QRE.test(t)?stripLead(l.html,QRE):l.html,ok=/^\s*\*/.test(t);if(toText(h).trim().startsWith('*')){ok=true;h=stripLead(h,/^\s*\*\s*/)}
    if(ok)cur.ans.push(cur.opts.length);cur.opts.push(h);last='o';continue}
   if(!cur){errs.push('გამოტოვებულია ტექსტი პირველ კითხვამდე: '+t.slice(0,50));continue}
   if(last==='o')cur.opts[cur.opts.length-1]+='<br>'+l.html;else cur.text+=(l.block?'':'<br>')+l.html;
@@ -678,6 +683,7 @@ function parseLines(L){
  const fin=x=>{
   if(x.kind==='info')return {type:'info',text:x.text,diff:2,pts:0,tags:['იმპორტი'],expl:'',children:x.children.map(fin).filter(Boolean)};
   if(x.answerLine&&x.opts.length){const ids=ansIdx(x.answerLine,x.opts.length);if(ids.length)x.ans=ids}
+  if(!x.ans.length&&x.opts.length>1){const mark=x.opts.map(fmtMarked),n=mark.filter(Boolean).length;if(n&&n<x.opts.length){x.ans=mark.map((v,i)=>v?i:-1).filter(i=>i>=0);x.opts=x.opts.map((h,i)=>mark[i]?unmark(h):h)}}
   const r={text:x.text,diff:x.diff||2,pts:x.pts||1,tags:['იმპორტი'],expl:''};
   if(!x.opts.length){r.type='essay';r.kw=[]}
   else if(x.opts.length<2){errs.push('მხოლოდ ერთი ვარიანტი: '+plain(x.text).slice(0,50));return null}
@@ -687,7 +693,7 @@ function parseLines(L){
 }
 const textLines=t=>String(t).split(/\r?\n/).map(s=>({html:esc(s),text:s,depth:0}));
 async function docxLines(buf){
- await loadJS(LIBS.mammoth);const r=await mammoth.convertToHtml({arrayBuffer:buf});
+ await loadJS(LIBS.mammoth);const r=await mammoth.convertToHtml({arrayBuffer:buf},{styleMap:['u => u']});
  const d=new DOMParser().parseFromString(r.value,'text/html'),L=[];
  const walk=(kids,depth)=>{for(const c of kids){const tag=c.tagName;
   if(tag==='OL'||tag==='UL'){for(const li of c.children){if(li.tagName!=='LI')continue;const sub=[...li.children].filter(x=>x.tagName==='OL'||x.tagName==='UL');sub.forEach(x=>x.remove());L.push({html:li.innerHTML,text:li.textContent,depth:depth+1});walk(sub,depth+1)}}
