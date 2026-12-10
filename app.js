@@ -172,6 +172,7 @@ async function vExam(){
  if(P.stage==='code')return pCode();
  if(P.stage==='check')return pCheck();
  if(P.stage==='run'){startRunLoops();return pRun()}
+ if(P.stage==='start')return P.err?`<div class="empty">${esc(P.err)}<br><button class="btn" data-a="xout" style="margin-top:12px">უკან</button></div>`:'<p class="sub"><span class="spin"></span> ტესტი იხსნება…</p>';
  return pDone();
 }
 function pCode(){
@@ -192,7 +193,7 @@ async function codeLogin(code){
 function pCheck(){
  const i=P.info, ext=window.screen&&'isExtended' in screen?screen.isExtended:null;
  const ready=P.consent&&P.camOk&&P.caps.face&&P.caps.doc;
- const chk=[[!!document.documentElement.requestFullscreen,'სრული ეკრანის რეჟიმი ხელმისაწვდომია'],[ext===false||ext===null,ext===null?'მეორე მონიტორი: ბრაუზერი ვერ ამოწმებს — გამორთეთ ხელით':'მეორე მონიტორი არ არის მიერთებული'],[!navigator.webdriver,'ავტომატიზაცია არ ჩანს'],[navigator.onLine,'ინტერნეტ-კავშირი აქტიურია'],[P.camOk,P.camOk?'კამერა და მიკროფონი ჩართულია':'კამერა ჯერ არ არის ჩართული'],[P.ai===true?true:P.ai===false?false:null,P.ai===true?'სახის ამოცნობა მუშაობს':P.ai===false?'სახის ამოცნობა ვერ ჩაიტვირთა (ჩანაწერი მაინც გაიგზავნება)':'სახის ამოცნობის ჩატვირთვა…']];
+ const chk=[[!!document.documentElement.requestFullscreen,'სრული ეკრანის რეჟიმი ხელმისაწვდომია'],[ext===false||ext===null,ext===null?'მეორე მონიტორი: ბრაუზერი ვერ ამოწმებს — გამორთეთ ხელით':'მეორე მონიტორი არ არის მიერთებული'],[!navigator.webdriver,'ავტომატიზაცია არ ჩანს'],[navigator.onLine,'ინტერნეტ-კავშირი აქტიურია'],[P.camOk,P.camOk?'კამერა და მიკროფონი ჩართულია':'კამერა ჯერ არ არის ჩართული'],[P.ai===true?true:P.ai===false?false:null,P.ai===true?'სახის ამოცნობა მუშაობს':P.ai===false?'სახის ამოცნობა ვერ ჩაიტვირთა (ჩანაწერი მაინც გაიგზავნება)':P.camOk?'სახის ამოცნობის ჩატვირთვა…':'სახის ამოცნობა ჩაირთვება კამერასთან ერთად']];
  return `<h1>${esc(i.test)}: მზადება</h1><p class="sub" style="margin-bottom:16px">${esc(i.participant)} · ${MODES[i.mode]} · ${i.minutes} წთ${i.extra?` + ${i.extra} წთ დამატებითი`:''}</p>
  <div class="grid2"><div class="steps">
  <section class="panel"><h2>1. თანხმობა</h2><p>ტესტის განმავლობაში კამერა ყოველ ${CFG.frameEverySec} წამში ერთ კადრს უგზავნის ზედამხედველს (პროქტორს), ხოლო საეჭვო მომენტში (სახე არ ჩანს, კადრში ორი ადამიანია, ისმის საუბარი, დატოვეთ ფანჯარა) კადრი ინახება. ხმა არ იწერება — მხოლოდ მისი დონე იზომება. კომპიუტერი მხოლოდ ნიშნავს საეჭვო მომენტებს; გადაწყვეტილებას ყოველთვის ადამიანი იღებს. ჩანაწერები ინახება შეზღუდული ვადით და შემდეგ ავტომატურად იშლება. გაქვთ უფლება ნახოთ საკუთარი ჩანაწერი და გაასაჩივროთ გადაწყვეტილება.</p>
@@ -216,7 +217,7 @@ async function camStart(fromClick){
   micStart();
   if(P.ai===null||P.ai===undefined){P.ai=null;aiLoad().then(ok=>{P.ai=ok;if(P.stage==='check')render()})}
   return true;
- }catch(e){P.camOk=false;P.camErr='კამერაზე წვდომა ვერ მოხერხდა: '+(e.name==='NotAllowedError'?'ნებართვა არ მოგვეცა. დაუშვით კამერა ბრაუზერის მისამართის ზოლში.':e.message);if(fromClick)render();return false}
+ }catch(e){P.camOk=false;P.camErr='კამერაზე წვდომა ვერ მოხერხდა: '+(e.name==='NotAllowedError'?'ნებართვა არ მოგვეცა. დაუშვით კამერა ბრაუზერის მისამართის ზოლში.':e.name==='NotFoundError'?'კამერა ან მიკროფონი ვერ მოიძებნა. შეაერთეთ და სცადეთ თავიდან.':e.name==='NotReadableError'?'კამერა სხვა პროგრამას უკავია (Zoom, Teams…). დახურეთ და სცადეთ თავიდან.':e.message);if(fromClick)render();return false}
 }
 function attachVideo(){for(const v of document.querySelectorAll('#pv,.selfcam video'))if(v.srcObject!==P.cam)v.srcObject=P.cam;const sc=document.querySelector('.selfcam');if(sc)sc.style.display=P.stage==='check'?'none':'block'}
 function frame(w=320){const v=document.querySelector('.selfcam video');if(!v||!v.videoWidth)return null;const c=document.createElement('canvas');c.width=w;c.height=Math.round(w*v.videoHeight/v.videoWidth);c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c.toDataURL('image/jpeg',0.6)}
