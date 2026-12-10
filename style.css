@@ -190,3 +190,17 @@ table.t{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
 .badge{font-size:12px;background:var(--bad);color:#fff;border-radius:99px;padding:0 7px;margin-left:4px}
 @media print{.top,.no-print,#toast{display:none!important}body{background:#fff}.cert{border-color:#141f3d}}
+/* camera wall + live view */
+.seats.wall{grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px}
+.seats.wall .cell{aspect-ratio:4/3;position:relative;overflow:hidden;background:#0c1428;box-shadow:inset 0 0 0 3px var(--ok);border-radius:0}
+.seats.wall .cell.y{box-shadow:inset 0 0 0 3px var(--warn);background:#0c1428}
+.seats.wall .cell.r{box-shadow:inset 0 0 0 4px var(--bad);background:#0c1428}
+.seats.wall .cell.pause{box-shadow:inset 0 0 0 3px var(--warn)}
+.seats.wall .cell.done,.seats.wall .cell.term{opacity:.45;box-shadow:none}
+.seats.wall .cell.off{box-shadow:inset 0 0 0 3px var(--mute)}
+.seats.wall .cell img{width:100%;height:100%;object-fit:cover;display:block}
+.seats.wall .cell img:not([src]){visibility:hidden}
+.seats.wall .cell span{position:absolute;left:0;right:0;bottom:0;padding:2px 6px;font-size:11px;color:#fff;background:rgba(10,18,40,.7);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.livebox{position:relative}.livebox video{width:100%;background:#000}
+.livetag{position:absolute;top:8px;left:8px;background:var(--bad);color:#fff;font-size:12px;padding:2px 8px}
+.selfcam span.live{background:var(--bad);color:#fff}

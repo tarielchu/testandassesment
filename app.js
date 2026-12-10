@@ -147,7 +147,7 @@ function route(){
  if(h==='verify'){VIEW='verify'}
  else if(h==='staff'||VIEWS[h]){VIEW=ME&&ME.role?(VIEWS[h]&&canSee(h,ME.role)?h:Object.keys(VIEWS).find(v=>canSee(v,ME.role))):'staff'}
  else VIEW='exam';
- stopPolls();
+ stopPolls();if(VIEW!=='monitor')monCleanup();
  nav();render();
 }
 function nav(){
@@ -196,7 +196,7 @@ function pCheck(){
  const chk=[[!!document.documentElement.requestFullscreen,'სრული ეკრანის რეჟიმი ხელმისაწვდომია'],[ext===false||ext===null,ext===null?'მეორე მონიტორი: ბრაუზერი ვერ ამოწმებს — გამორთეთ ხელით':'მეორე მონიტორი არ არის მიერთებული'],[!navigator.webdriver,'ავტომატიზაცია არ ჩანს'],[navigator.onLine,'ინტერნეტ-კავშირი აქტიურია'],[P.camOk,P.camOk?'კამერა და მიკროფონი ჩართულია':'კამერა ჯერ არ არის ჩართული'],[P.ai===true?true:P.ai===false?false:null,P.ai===true?'სახის ამოცნობა მუშაობს':P.ai===false?'სახის ამოცნობა ვერ ჩაიტვირთა (ჩანაწერი მაინც გაიგზავნება)':P.camOk?'სახის ამოცნობის ჩატვირთვა…':'სახის ამოცნობა ჩაირთვება კამერასთან ერთად']];
  return `<h1>${esc(i.test)}: მზადება</h1><p class="sub" style="margin-bottom:16px">${esc(i.participant)} · ${MODES[i.mode]} · ${i.minutes} წთ${i.extra?` + ${i.extra} წთ დამატებითი`:''}</p>
  <div class="grid2"><div class="steps">
- <section class="panel"><h2>1. თანხმობა</h2><p>ტესტის განმავლობაში კამერა ყოველ ${CFG.frameEverySec} წამში ერთ კადრს უგზავნის ზედამხედველს (პროქტორს), ხოლო საეჭვო მომენტში (სახე არ ჩანს, კადრში ორი ადამიანია, ისმის საუბარი, დატოვეთ ფანჯარა) კადრი ინახება. ხმა არ იწერება — მხოლოდ მისი დონე იზომება. კომპიუტერი მხოლოდ ნიშნავს საეჭვო მომენტებს; გადაწყვეტილებას ყოველთვის ადამიანი იღებს. ჩანაწერები ინახება შეზღუდული ვადით და შემდეგ ავტომატურად იშლება. გაქვთ უფლება ნახოთ საკუთარი ჩანაწერი და გაასაჩივროთ გადაწყვეტილება.</p>
+ <section class="panel"><h2>1. თანხმობა</h2><p>ტესტის განმავლობაში კამერა ყოველ ${CFG.frameEverySec} წამში ერთ კადრს უგზავნის ზედამხედველს (პროქტორს), ხოლო საეჭვო მომენტში (სახე არ ჩანს, კადრში ორი ადამიანია, ისმის საუბარი, დატოვეთ ფანჯარა) კადრი ინახება. ზედამხედველს შეუძლია ტესტის დროს ნახოს თქვენი კამერის პირდაპირი გამოსახულება და ხმა (ეკრანზე გამოჩნდება შესაბამისი ნიშანი). ხმა და ვიდეო არ იწერება — ინახება მხოლოდ ცალკეული კადრები. კომპიუტერი მხოლოდ ნიშნავს საეჭვო მომენტებს; გადაწყვეტილებას ყოველთვის ადამიანი იღებს. ჩანაწერები ინახება შეზღუდული ვადით და შემდეგ ავტომატურად იშლება. გაქვთ უფლება ნახოთ საკუთარი ჩანაწერი და გაასაჩივროთ გადაწყვეტილება.</p>
  <label class="chk"><input type="checkbox" data-c="consent"${P.consent?' checked':''}> წავიკითხე და ვეთანხმები</label>
  <p class="hint" style="margin:6px 0 0">არ ეთანხმებით? დაუკავშირდით ორგანიზატორს ადგილზე ჩაბარების შესათანხმებლად.</p></section>
  <section class="panel"><h2>2. კამერა და იდენტიფიკაცია</h2>
@@ -316,7 +316,39 @@ function startRunLoops(){
   const after=JSON.stringify([P.st.status,P.st.warning,P.st.chat.length,P.st.count,P.st.section]);if(before!==after&&!document.activeElement?.matches('textarea,input[type=text],input:not([type])'))render()}catch(e){if(isNet(e)){P.off=true;const s=$('#xsave');if(s){s.classList.add('off');s.textContent='კავშირი გაწყდა — პასუხები ინახება ამ კომპიუტერზე'}}}},CFG.pollEverySec*1000);
  setInterval(async()=>{if(P.stage!=='run'||!P.token||!P.cam||P.st?.status!=='run')return;const f=frame(320);if(f)try{await rpc('participant_frame',{p_token:P.token,p_img:f,p_keep:false})}catch(_){}},CFG.frameEverySec*1000);
  setInterval(aiTick,1500);setInterval(micTick,500);
+ setInterval(liveTick,1000);
 }
+
+/* ---------- live view: thumbnails + on-demand WebRTC video (participant side) ---------- */
+const ICE={iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}]};
+const LV={ch:null,tok:null,watchAt:0,lastThumb:0,pc:null,peer:null};
+function liveTick(){
+ const on=P.stage==='run'&&P.token&&P.cam&&P.st&&STRICT.has(P.st.mode)&&['run','paused'].includes(P.st.status);
+ if(!on){if(LV.ch)liveStopP(true);return}
+ if(!LV.ch||LV.tok!==P.token){liveStopP(true);LV.tok=P.token;
+  LV.ch=sb.channel('live-'+P.token,{config:{broadcast:{self:false}}})
+   .on('broadcast',{event:'watch'},()=>{LV.watchAt=now()})
+   .on('broadcast',{event:'rtc'},({payload})=>liveRtcP(payload).catch(e=>console.warn('rtc',e)))
+   .subscribe()}
+ if(now()-LV.watchAt<15000&&now()-LV.lastThumb>=3000){LV.lastThumb=now();const f=frame(200);if(f)LV.ch.send({type:'broadcast',event:'thumb',payload:{img:f}})}
+}
+async function liveRtcP(m){
+ if(m.type==='want'){
+  if(LV.pc){LV.pc.close();LV.pc=null}
+  const pc=new RTCPeerConnection(ICE);LV.pc=pc;LV.peer=m.from;LV.pend=[];
+  P.cam.getTracks().forEach(t=>pc.addTrack(t,P.cam));
+  pc.onicecandidate=e=>{if(e.candidate)LV.ch.send({type:'broadcast',event:'rtc',payload:{type:'ice',to:m.from,c:e.candidate.toJSON()}})};
+  pc.onconnectionstatechange=()=>{liveBadge();if(['failed','closed'].includes(pc.connectionState)&&LV.pc===pc){LV.pc=null;liveBadge()}};
+  await pc.setLocalDescription(await pc.createOffer());
+  LV.ch.send({type:'broadcast',event:'rtc',payload:{type:'offer',to:m.from,sdp:pc.localDescription.toJSON()}});
+  liveBadge();
+ }else if(!LV.pc||m.to!==undefined&&m.to!=='p'){return}
+ else if(m.type==='answer'){await LV.pc.setRemoteDescription(m.sdp);for(const c of LV.pend||[])try{await LV.pc.addIceCandidate(c)}catch(_){}LV.pend=[]}
+ else if(m.type==='ice'){if(!LV.pc.remoteDescription){(LV.pend=LV.pend||[]).push(m.c);return}try{await LV.pc.addIceCandidate(m.c)}catch(_){}}
+ else if(m.type==='stop'){LV.pc.close();LV.pc=null;liveBadge()}
+}
+function liveBadge(){const sp=document.querySelector('.selfcam span');if(!sp)return;const on=LV.pc&&['new','connecting','connected'].includes(LV.pc.connectionState);sp.textContent=on?'● ზედამხედველი უყურებს':'● კამერა';sp.classList.toggle('live',!!on)}
+function liveStopP(silent){try{LV.pc&&LV.pc.close()}catch(_){}LV.pc=null;if(LV.ch){sb.removeChannel(LV.ch);LV.ch=null}LV.tok=null;if(!silent)liveBadge()}
 function tickTimer(){
  const st=P.st;if(!st||!st.deadline)return;
  let end=Date.parse(st.deadline);if(st.mode==='section'&&st.section_ends_at)end=Math.min(end,Date.parse(st.section_ends_at));
@@ -347,7 +379,7 @@ async function flush(){
 async function goTo(i){P.cur=i;try{await loadQ(i)}catch(e){fail(e)}render()}
 async function finish(already){
  try{await flush();P.res=await rpc('participant_submit',{p_token:P.token})}catch(e){if(!already)return fail(e)}
- P.stage='done';store.del('tp-token');store.del('tp-queue');P.queue=[];
+ P.stage='done';liveStopP(true);store.del('tp-token');store.del('tp-queue');P.queue=[];
  if(P.cam){P.cam.getTracks().forEach(t=>t.stop());P.cam=null;document.querySelector('.selfcam')?.remove()}
  try{document.fullscreenElement&&document.exitFullscreen()}catch(_){}
  render();
@@ -534,7 +566,7 @@ async function vSessions(){
 }
 
 /* ================= STAFF: monitor ================= */
-const MON={sid:null,sel:null,atts:[],alerted:new Set(),alerts:[],lastEv:0,q:'',filter:'all',sound:store.get('tp-sound',false),test:null};
+const MON={sid:null,sel:null,atts:[],alerted:new Set(),alerts:[],lastEv:0,q:'',filter:'all',sound:store.get('tp-sound',false),test:null,wall:store.get('tp-wall',true),ch:{},thumbs:{},live:null};
 async function vMonitor(){
  SS=await q(sb.from('sessions').select('id,name,starts_at,test_id,tests(name,mode,threshold_yellow,threshold_red)').order('starts_at',{ascending:false}));
  if(!SS.length)return '<div class="empty">სესია ჯერ არ არის.</div>';
@@ -542,10 +574,10 @@ async function vMonitor(){
  const s=SS.find(x=>x.id===MON.sid);MON.test=s.tests;
  setTimeout(()=>{monPoll();polls.push(setInterval(monPoll,4000))});
  return `<div class="head"><div><h1>ცოცხალი მონიტორინგი</h1><p class="sub">AI მხოლოდ ნიშნავს საეჭვო მომენტებს — გადაწყვეტილებას იღებს ზედამხედველი</p></div>
- <div class="acts"><select id="msid" data-c="msid" aria-label="სესია">${SS.map(x=>`<option value="${x.id}"${x.id===MON.sid?' selected':''}>${esc(x.name)} · ${fmt(x.starts_at)}</option>`).join('')}</select><label class="chk"><input type="checkbox" data-c="snd"${MON.sound?' checked':''}> ხმოვანი სიგნალი</label></div></div>
+ <div class="acts"><select id="msid" data-c="msid" aria-label="სესია">${SS.map(x=>`<option value="${x.id}"${x.id===MON.sid?' selected':''}>${esc(x.name)} · ${fmt(x.starts_at)}</option>`).join('')}</select><label class="chk"><input type="checkbox" data-c="wall"${MON.wall?' checked':''}> კამერების ბადე</label><label class="chk"><input type="checkbox" data-c="snd"${MON.sound?' checked':''}> ხმოვანი სიგნალი</label></div></div>
  <div class="kpis" id="mkpi"></div>
  <div class="grid2"><section class="panel"><div class="bar"><input type="search" data-c="mq" placeholder="მონაწილის ძებნა" value="${esc(MON.q)}" aria-label="ძებნა"><select data-c="mf" aria-label="ფილტრი">${[['all','ყველა'],['r','წითელი'],['y','ყვითელი'],['pause','პაუზაზე'],['off','კამერა/კავშირი შეწყვეტილი']].map(([k,v])=>`<option value="${k}"${MON.filter===k?' selected':''}>${v}</option>`).join('')}</select></div>
- <div class="seats" id="seats"></div>
+ <div class="seats${MON.wall?' wall':''}" id="seats"></div>
  <div class="legend"><span><i style="background:var(--ok)"></i>ნორმა</span><span><i style="background:var(--warn)"></i>ყურადღება</span><span><i style="background:var(--bad)"></i>მაღალი რისკი</span><span><i style="box-shadow:inset 0 0 0 2px var(--warn)"></i>პაუზა</span><span><i class="cell off" style="display:inline-block"></i>კადრი არ მოდის 60+ წმ</span><span><i style="background:color-mix(in srgb,var(--mute) 35%,transparent)"></i>დასრულებული</span></div></section>
  <div class="steps"><section class="panel" id="mdet"><h2>მონაწილე</h2><p class="sub">აირჩიეთ ადგილი ბადეზე.</p></section><section class="panel"><h2>შეტყობინებები</h2><div class="feed" id="mfeed"><p class="sub">წითელი შეტყობინებები ჯერ არ არის.</p></div></section></div></div>`;
 }
@@ -556,8 +588,9 @@ function cellCls(a){const th=monTh();let c='cell';if(a.status==='done')c+=' done
 async function monPoll(){
  if(VIEW!=='monitor')return;
  try{
-  const atts=await q(sb.from('attempts').select('id,status,risk,deadline,started_at,submitted_at,last_frame_at,warning,question_ids,participants(full_name)').eq('session_id',MON.sid).order('started_at'));
+  const atts=await q(sb.from('attempts').select('id,token,status,risk,deadline,started_at,submitted_at,last_frame_at,warning,question_ids,participants(full_name)').eq('session_id',MON.sid).order('started_at'));
   MON.atts=atts.map(a=>({...a,name:a.participants?.full_name||'?',risk:+a.risk}));
+  monChannels();
   const th=monTh();
   for(const a of MON.atts)if(a.risk>=th.r&&a.status==='run'&&!MON.alerted.has(a.id)){MON.alerted.add(a.id);MON.alerts.unshift({t:now(),id:a.id,name:a.name,txt:'რისკის ქულა '+Math.round(a.risk)});beep()}
   if(MON.atts.length){const ev=await q(sb.from('events').select('id,attempt_id,kind,detail,weight,at').in('attempt_id',MON.atts.map(a=>a.id)).gt('id',MON.lastEv).order('id').limit(200));
@@ -568,8 +601,10 @@ async function monPoll(){
 }
 function monDraw(){
  const seats=$('#seats');if(!seats)return;const L=MON.atts,th=monTh();
- if(seats.children.length!==L.length)seats.innerHTML=L.map(a=>`<button class="${cellCls(a)}" data-a="msel" data-id="${a.id}" title="${esc(a.name)} · რისკი ${Math.round(a.risk)}" aria-label="${esc(a.name)}"></button>`).join('')||'<p class="sub" style="grid-column:1/-1">ამ სესიაზე ჯერ არავინ დაწყებულა.</p>';
+ seats.classList.toggle('wall',!!MON.wall);
+ if(seats.children.length!==L.length||seats.dataset.wall!==String(!!MON.wall)){seats.dataset.wall=String(!!MON.wall);seats.innerHTML=L.map(a=>`<button class="${cellCls(a)}" data-a="msel" data-id="${a.id}" title="${esc(a.name)} · რისკი ${Math.round(a.risk)}" aria-label="${esc(a.name)}">${MON.wall?`<img alt=""><span>${esc(a.name)}</span>`:''}</button>`).join('')||'<p class="sub" style="grid-column:1/-1">ამ სესიაზე ჯერ არავინ დაწყებულა.</p>'}
  else L.forEach((a,i)=>{const c=seats.children[i],k=cellCls(a);if(c.className!==k)c.className=k;c.title=a.name+' · რისკი '+Math.round(a.risk)});
+ if(MON.wall)L.forEach((a,i)=>{const im=seats.children[i]?.querySelector('img');if(im&&MON.thumbs[a.id]&&im.src!==MON.thumbs[a.id])im.src=MON.thumbs[a.id]});
  const run=L.filter(a=>a.status==='run');
  $('#mkpi').innerHTML=[[L.length,'დაიწყო',''],[run.length,'მიმდინარე',''],[L.filter(a=>a.status==='done').length,'დასრულებული',''],[run.filter(a=>a.risk>=th.y&&a.risk<th.r).length,'ყვითელი','yel'],[run.filter(a=>a.risk>=th.r).length,'წითელი','red'],[L.filter(stale).length,'კამერა არ მოდის','']].map(([n,l,c])=>`<div class="kpi ${c}"><b>${n}</b><span>${l}</span></div>`).join('');
  $('#mfeed').innerHTML=MON.alerts.length?MON.alerts.slice(0,30).map(al=>`<div class="alert"><div class="row" style="justify-content:space-between"><b>${esc(al.name)}</b><time class="sub">${fmtS(al.t)}</time></div><div>${esc(al.txt)}</div><div class="acts" style="margin-top:6px"><button class="btn sm" data-a="msel" data-id="${al.id}">გახსნა</button>${al.ev?`<button class="btn sm" data-a="fa" data-ev="${al.ev}">ცრუ განგაში</button>`:''}</div></div>`).join(''):'<p class="sub">წითელი შეტყობინებები ჯერ არ არის.</p>';
@@ -579,17 +614,50 @@ async function monDet(){
  const el=$('#mdet'),a=MON.atts.find(x=>x.id===MON.sel);if(!el||!a)return;
  const [fr,evs,snaps,chat]=await Promise.all([q(sb.from('attempts').select('last_frame,last_frame_at').eq('id',a.id).single()),q(sb.from('events').select('*').eq('attempt_id',a.id).order('id',{ascending:false}).limit(30)),q(sb.from('snapshots').select('id,img,at').eq('attempt_id',a.id).order('id',{ascending:false}).limit(8)),q(sb.from('chat').select('*').eq('attempt_id',a.id).order('id'))]);
  if(MON.sel!==a.id||!$('#mdet'))return;
- const keep=el.querySelector('#mc-in')?.value||'',focus=document.activeElement?.id==='mc-in',th=monTh();
+ const keep=el.querySelector('#mc-in')?.value||'',focus=document.activeElement?.id==='mc-in',th=monTh(),oldV=el.querySelector('#mlive');
  const left=a.deadline?Math.max(0,Math.round((Date.parse(a.deadline)-now())/6e4)):null;
  el.innerHTML=`<div class="head" style="margin-bottom:8px"><div><h2 style="margin:0">${esc(a.name)}</h2><p class="sub">${a.status==='paused'?'პაუზაზე':a.status==='terminated'?'შეწყვეტილი':a.status==='done'?'დასრულებული':'მიმდინარე'}${left!=null&&a.status==='run'?` · დარჩა ${left} წთ`:''} · ბოლო კადრი ${fr.last_frame_at?fmtS(fr.last_frame_at):'—'}</p></div><span class="chip ${riskCls(a.risk,th.y,th.r)}">რისკი ${Math.round(a.risk)}</span></div>
- ${fr.last_frame?`<img class="video" src="${esc(fr.last_frame)}" alt="ბოლო კადრი">`:'<div class="video" style="display:grid;place-items:center;color:#9ab">კადრი არ არის</div>'}
+ ${MON.live&&MON.live.id===a.id?`<div class="livebox"><video id="mlive" class="video" autoplay playsinline controls></video><span class="livetag">${MON.live.state==='connected'?'● პირდაპირ':'დაკავშირება…'}</span></div>`:fr.last_frame||MON.thumbs[a.id]?`<img class="video" src="${esc(MON.thumbs[a.id]||fr.last_frame)}" alt="ბოლო კადრი">`:'<div class="video" style="display:grid;place-items:center;color:#9ab">კადრი არ არის</div>'}
+ ${STRICT.has(MON.test?.mode)&&['run','paused'].includes(a.status)?`<div class="acts" style="margin-top:8px">${MON.live&&MON.live.id===a.id?'<button class="btn sm" data-a="mlive">■ ვიდეოს გამორთვა</button>':'<button class="btn sm dark" data-a="mlive">▶ პირდაპირი ვიდეო და ხმა</button>'}${MON.live&&MON.live.id===a.id&&MON.live.err?`<span class="hint">${esc(MON.live.err)}</span>`:''}</div>`:''}
  <div class="acts" style="margin-top:10px"><button class="btn sm" data-a="mact" data-k="warn">გაფრთხილება</button><button class="btn sm" data-a="mact" data-k="${a.status==='paused'?'resume':'pause'}">${a.status==='paused'?'გაგრძელება':'პაუზა'}</button><button class="btn sm" data-a="mact" data-k="add_time">+5 წთ</button><button class="btn sm bad" data-a="mact" data-k="terminate"${['done','terminated'].includes(a.status)?' disabled':''}>შეწყვეტა</button></div>
  ${snaps.length?`<h3 style="margin-top:12px">შენახული კადრები</h3><div class="thumbs">${snaps.map(s=>`<a href="#" data-a="snap" data-src="${esc(s.img)}" title="${fmtS(s.at)}"><img src="${esc(s.img)}" alt="${fmtS(s.at)}"></a>`).join('')}</div>`:''}
  <h3 style="margin-top:12px">მოვლენები</h3><div style="max-height:160px;overflow:auto">${evs.length?evs.map(e=>`<div class="ev"><span>${esc(e.detail||SIG[e.kind])}${e.false_alarm?' <span class="chip">ცრუ განგაში</span>':''}</span><time>${fmtS(e.at)} · +${+e.weight}</time></div>`).join(''):'<p class="sub">მოვლენები არ არის</p>'}</div>
  <h3 style="margin-top:12px">ჩატი</h3><div class="chat">${chat.map(m=>`<div class="msg ${m.from_proctor?'me':''}">${esc(m.body)}</div>`).join('')||'<p class="sub" style="margin:0">შეტყობინებები არ არის</p>'}</div>
  <div class="row"><input id="mc-in" placeholder="შეტყობინება ან გაფრთხილების ტექსტი" value="${esc(keep)}" style="flex:1" aria-label="შეტყობინება"><button class="btn sm dark" data-a="msend">გაგზავნა</button></div>`;
  if(focus){const i=$('#mc-in');i.focus();i.setSelectionRange(i.value.length,i.value.length)}
+ if(oldV&&MON.live?.id===a.id){const nv=$('#mlive');if(nv)nv.replaceWith(oldV)}
+ const lv=$('#mlive');if(lv&&MON.live?.stream&&lv.srcObject!==MON.live.stream){lv.srcObject=MON.live.stream;lv.play?.().catch(()=>{})}
 }
+/* ---------- live view (proctor side) ---------- */
+const meId=crypto.randomUUID();
+function monChannels(){
+ const want=new Map(MON.atts.filter(a=>['run','paused'].includes(a.status)&&STRICT.has(MON.test?.mode)).map(a=>[a.id,a]));
+ for(const id of Object.keys(MON.ch))if(!want.has(id)){sb.removeChannel(MON.ch[id]);delete MON.ch[id];if(MON.live?.id===id)liveStop()}
+ for(const [id,a] of want)if(!MON.ch[id]){
+  MON.ch[id]=sb.channel('live-'+a.token,{config:{broadcast:{self:false}}})
+   .on('broadcast',{event:'thumb'},({payload})=>{if(typeof payload?.img==='string'&&payload.img.startsWith('data:image/jpeg')){MON.thumbs[id]=payload.img;if(MON.wall){const i=MON.atts.findIndex(x=>x.id===id),im=$('#seats')?.children[i]?.querySelector('img');if(im)im.src=payload.img}}})
+   .on('broadcast',{event:'rtc'},({payload})=>liveRtcM(id,payload).catch(e=>console.warn('rtc',e)))
+   .subscribe()}
+ const t=now();if(!MON.hb||t-MON.hb>5000){MON.hb=t;for(const [id,ch] of Object.entries(MON.ch))if(MON.wall||MON.sel===id)ch.send({type:'broadcast',event:'watch',payload:{}})}
+}
+async function liveStart(id){
+ liveStop();const ch=MON.ch[id];if(!ch)return toast('მონაწილე ამ წამს არ არის დაკავშირებული');
+ const pc=new RTCPeerConnection(ICE),stream=new MediaStream();MON.live={id,pc,stream,state:'new',err:'',pend:[]};
+ pc.ontrack=e=>{stream.addTrack(e.track);const v=$('#mlive');if(v&&v.srcObject!==stream){v.srcObject=stream;v.play?.().catch(()=>{})}};
+ pc.onicecandidate=e=>{if(e.candidate)ch.send({type:'broadcast',event:'rtc',payload:{type:'ice',to:'p',from:meId,c:e.candidate.toJSON()}})};
+ pc.onconnectionstatechange=()=>{if(MON.live?.pc!==pc)return;MON.live.state=pc.connectionState;if(pc.connectionState==='failed')MON.live.err='პირდაპირი კავშირი ვერ დამყარდა (მონაწილის ქსელი ბლოკავს). კადრები კვლავ მოდის.';const tg=document.querySelector('.livetag');if(tg)tg.textContent=pc.connectionState==='connected'?'● პირდაპირ':pc.connectionState==='failed'?'ვერ დაკავშირდა':'დაკავშირება…';if(pc.connectionState==='failed')monDet()};
+ MON.live.timer=setTimeout(()=>{if(MON.live?.pc===pc&&pc.connectionState!=='connected'){MON.live.err='მონაწილე არ პასუხობს ან ქსელი ბლოკავს ვიდეოს.';monDet()}},15000);
+ ch.send({type:'broadcast',event:'rtc',payload:{type:'want',from:meId}});
+ monDet();
+}
+async function liveRtcM(id,m){
+ const L=MON.live;if(!L||L.id!==id||m.to!==meId)return;
+ if(m.type==='offer'){await L.pc.setRemoteDescription(m.sdp);for(const c of L.pend)try{await L.pc.addIceCandidate(c)}catch(_){}L.pend=[];await L.pc.setLocalDescription(await L.pc.createAnswer());MON.ch[id]?.send({type:'broadcast',event:'rtc',payload:{type:'answer',to:'p',from:meId,sdp:L.pc.localDescription.toJSON()}})}
+ else if(m.type==='ice'){if(!L.pc.remoteDescription){L.pend.push(m.c);return}try{await L.pc.addIceCandidate(m.c)}catch(_){}}
+}
+function liveStop(){const L=MON.live;if(!L)return;MON.live=null;clearTimeout(L.timer);try{MON.ch[L.id]?.send({type:'broadcast',event:'rtc',payload:{type:'stop',to:'p',from:meId}})}catch(_){}try{L.pc.close()}catch(_){}L.stream.getTracks().forEach(t=>t.stop())}
+function monCleanup(){liveStop();for(const ch of Object.values(MON.ch))sb.removeChannel(ch);MON.ch={};MON.hb=0}
+
 function beep(){if(!MON.sound)return;try{const c=MON.ac||(MON.ac=new (window.AudioContext||window.webkitAudioContext)()),o=c.createOscillator(),g=c.createGain();o.frequency.value=880;g.gain.value=0.08;o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+0.25)}catch(_){}}
 
 /* ================= STAFF: grading ================= */
@@ -715,7 +783,8 @@ const ACT={
  pcsv:d=>{const s=SS.find(x=>x.id===d.id);download(`codes-${s.name}.csv`,'სახელი;ელფოსტა;კოდი;დამატებითი დრო\n'+s.participants.map(p=>[p.full_name,p.email||'',p.code,p.extra_min].map(csvCell).join(';')).join('\n'))},
  pprint:d=>{const s=SS.find(x=>x.id===d.id),url=location.origin+location.pathname;modal(`<div class="codes" style="grid-template-columns:repeat(auto-fill,minmax(16em,1fr))">${s.participants.map(p=>`<div class="panel" style="break-inside:avoid"><b>${esc(p.full_name)}</b><p class="sub" style="margin:4px 0">${esc(s.tests?.name)} · ${fmt(s.starts_at)}</p><p class="mono" style="font-size:22px;margin:6px 0">${esc(p.code)}</p><p class="hint" style="margin:0">${esc(url)}</p></div>`).join('')}</div><div class="foot no-print"><button class="btn" data-a="close">დახურვა</button><button class="btn pri" data-a="print">ბეჭდვა</button></div>`,true)},
  /* monitor */
- msel:d=>{MON.sel=d.id;monDraw();$('#mdet')?.scrollIntoView({behavior:'smooth',block:'nearest'})},
+ mlive:()=>{if(MON.live&&MON.live.id===MON.sel){liveStop();monDet()}else liveStart(MON.sel)},
+ msel:d=>{if(MON.live&&MON.live.id!==d.id)liveStop();MON.sel=d.id;MON.hb=0;monDraw();$('#mdet')?.scrollIntoView({behavior:'smooth',block:'nearest'})},
  mact:d=>{const a=MON.atts.find(x=>x.id===MON.sel);if(!a)return;const txt=$('#mc-in')?.value.trim();
   const go=async()=>{try{await rpc('proctor_action',{p_attempt:a.id,p_action:d.k,p_text:d.k==='warn'?(txt||'გთხოვთ, უყურეთ ეკრანს და ნუ ესაუბრებით სხვებს.'):d.k==='add_time'?'5':null});if($('#mc-in'))$('#mc-in').value='';toast('შესრულდა');monPoll()}catch(e){fail(e)}};
   if(d.k==='terminate')ask('ტესტის შეწყვეტა',`${a.name}: ტესტი შეწყდება და შეფასდება გაცემული პასუხებით. გადაწყვეტილება აისახება აუდიტის ჟურნალში.`,'შეწყვეტა',go,true);else go()},
@@ -752,6 +821,7 @@ function onField(e){
  else if(c==='msid'){MON.sid=el.value;MON.sel=null;MON.alerts=[];MON.alerted=new Set();MON.lastEv=0;render()}
  else if(c==='mq'){MON.q=el.value;monDraw()}
  else if(c==='mf'){MON.filter=el.value;monDraw()}
+ else if(c==='wall'&&e.type==='change'){MON.wall=el.checked;store.set('tp-wall',el.checked);MON.hb=0;monDraw()}
  else if(c==='snd'&&e.type==='change'){MON.sound=el.checked;store.set('tp-sound',el.checked);if(el.checked)beep()}
  else if(c==='rt'){RT=el.value;render()}
  else if(c==='consent'){P.consent=el.checked;render();setTimeout(attachVideo,50)}
