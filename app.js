@@ -1202,7 +1202,7 @@ async function report(id){
 function cert(id){
  const r=RS.rows.find(x=>x.a.id===id),t=RS.t,code='CRT-'+id.replace(/-/g,'').slice(0,10).toUpperCase();
  audit(`გაიცა სერტიფიკატი ${code}: ${r.a.participants?.full_name}`);
- modal(`<div class="cert"><svg width="44" height="44" viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="2" width="24" height="24" rx="3" fill="#0469b8"/><path d="M8 14.5l4 4 8-9" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg><p class="sub">${esc($('#orgname').textContent)}</p><h2>სერტიფიკატი</h2><p>ადასტურებს, რომ</p><p style="font-size:24px;font-weight:700;margin:6px 0">${esc(r.a.participants?.full_name)}</p><p>წარმატებით ჩააბარა ტესტი „${esc(t.name)}“<br>შედეგი: <b>${Math.round(r.pct)}%</b> · ${new Date(r.a.submitted_at).toLocaleDateString('ka-GE')}</p><p class="mono" style="margin-top:18px">შემოწმების კოდი: ${code}<br><span style="font-size:12px">${esc(location.origin+location.pathname)}#verify</span></p></div>
+ modal(`<div class="cert"><img src="img/logo.png" alt="" width="96" height="96" style="display:block;margin:0 auto 6px"><p class="sub">${esc($('#orgname').textContent)}</p><h2>სერტიფიკატი</h2><p>ადასტურებს, რომ</p><p style="font-size:24px;font-weight:700;margin:6px 0">${esc(r.a.participants?.full_name)}</p><p>წარმატებით ჩააბარა ტესტი „${esc(t.name)}“<br>შედეგი: <b>${Math.round(r.pct)}%</b> · ${new Date(r.a.submitted_at).toLocaleDateString('ka-GE')}</p><p class="mono" style="margin-top:18px">შემოწმების კოდი: ${code}<br><span style="font-size:12px">${esc(location.origin+location.pathname)}#verify</span></p></div>
  <div class="foot no-print"><button class="btn" data-a="close">დახურვა</button><button class="btn pri" data-a="print">ბეჭდვა / PDF</button></div>`);
 }
 
