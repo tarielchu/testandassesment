@@ -528,3 +528,37 @@ a.who-l:hover{background:rgba(47,128,237,.08)}
 .ia td{vertical-align:top}.ia .pbar{min-width:80px}
 .rmx td,.rmx th{text-align:center}.rmx td:first-child{text-align:left;white-space:nowrap}
 @media print{body.print-modal>*:not(#modal){display:none!important}body.print-modal #modal .mb{position:static;background:none;padding:0;display:block}body.print-modal #modal .box{max-width:none;width:auto;max-height:none;overflow:visible;box-shadow:none;border:0}body.print-modal .no-print{display:none!important}body.print-modal #glbg{display:none}}
+/* v14: question bank by folders */
+.bank-top{position:sticky;top:var(--toph);z-index:8;background:var(--bg);margin:-6px -4px 12px;padding:10px 4px 10px;border-bottom:1px solid var(--line)}
+.bt-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bt-row .acts{margin-left:auto}
+.bt-name{display:flex;align-items:baseline;gap:10px;min-width:0}
+.bt-name h1{margin:0;font-size:24px}
+.bank-top .bar{margin:10px 0 0}
+.flink{background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--c-blue,#0469b8);cursor:pointer;text-align:left}
+.flink:hover{text-decoration:underline}
+.ftab td{vertical-align:top}
+.nowrap{white-space:nowrap}
+.ftab .ra{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.qrow{grid-template-columns:2.6em minmax(0,1fr) auto}
+.qnum{font-weight:700;font-size:17px;color:var(--mute);padding-top:2px;font-variant-numeric:tabular-nums}
+.qrow.child .qnum{font-size:14px}
+.qopts{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px;font-size:14px;color:var(--mute)}
+.qopts li.ok{color:var(--ok,#1e8e3e);font-weight:600}
+.qopts .ql{display:inline-block;min-width:1.6em}
+.qe-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}.qe-h h2{margin:0}
+.qe-pv{border:1px dashed var(--line);border-radius:8px;padding:12px;margin-top:10px;background:var(--soft)}
+.m-st{font-size:14px;color:var(--mute);align-self:center}.m-st.ok{color:var(--ok,#1e8e3e)}
+#mdisc{z-index:60}
+.box.nudge{animation:nudge .3s}
+@keyframes nudge{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.hist{display:grid;gap:10px;max-height:62vh;overflow:auto}
+.hv{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.hv-h{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.hv-h time{margin-left:auto;color:var(--mute);font-size:14px}
+.hd{margin-top:8px}.hd th{width:11em;text-align:left;font-weight:600;color:var(--mute);vertical-align:top}
+.hd .was,.hd .now{display:block;padding:2px 6px;border-radius:4px;margin:2px 0;white-space:pre-wrap}
+.hd .was{background:color-mix(in srgb,var(--c-red,#eb5757) 10%,transparent);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--c-red,#eb5757) 50%,transparent)}
+.hd .now{background:color-mix(in srgb,var(--c-green,#27ae60) 12%,transparent)}
+@media(max-width:600px){.qrow{grid-template-columns:2em minmax(0,1fr)}.qrow .ra{grid-column:1/-1}.bank-top{position:static}.bt-row .acts{margin-left:0}}
+.qrow>.qnum{grid-column:1;grid-row:1}.qrow>.qbody2{grid-column:2;grid-row:1;min-width:0}.qrow>.ra{grid-column:3;grid-row:1}
+@media(max-width:600px){.qrow>.ra{grid-column:1/-1;grid-row:2}}
