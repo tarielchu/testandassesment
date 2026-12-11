@@ -580,3 +580,7 @@ a.who-l:hover{background:rgba(47,128,237,.08)}
 .chip.tag{border:0;cursor:pointer;font:inherit;font-size:12px;background:var(--soft);color:var(--mute)}.chip.tag.on{background:var(--c-blue,#2f80ed);color:#fff}
 .gprog{display:flex;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap}.bar-p{flex:1 1 160px;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar-p i{display:block;height:100%;background:var(--c-green,#27ae60)}
 .seg .btn.sm{border-radius:0}
+#te-rules:not(.secmode) .ru-mw{display:none}
+.btn.flagon{border-color:#f2994a;color:#b35c00}
+.chip.pf{font-size:16px;padding:6px 14px}
+.today{margin-bottom:18px}.today .kpi{text-decoration:none;color:inherit}
