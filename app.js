@@ -611,7 +611,7 @@ function qCard(x,num,child){
  const opts=(x.opts||[]).length?`<ol class="qopts">${x.opts.map((o,i)=>{const t=plain(o);return `<li class="${ok(i)?'ok':''}"><span class="ql">${LET[i]||i+1})</span> ${tex(t.slice(0,140))}${t.length>140?'…':''}${/<img/i.test(o)?' <span class="chip">სურათი</span>':''}${ok(i)?' ✓':''}</li>`}).join('')}</ol>`:'';
  return `<article class="qrow${child?' child':''}"><div class="qnum">${num}</div><div class="qbody2"><div class="qmeta"><span class="chip pink">${kindLabel(x)}</span>${x.type==='info'?'':`<span class="chip ${x.diff===3?'bad':x.diff===2?'warn':'ok'}">${DIFF[x.diff]}</span><span>${x.pts} ქულა</span>`}${kids.length?`<span class="chip ok">ჯგუფი: ${kids.length} მიბმული</span>`:''}${img?'<span class="chip">სურათი</span>':''}</div>
  <div class="qtext">${tex(prev.slice(0,300))}${prev.length>300?'…':''}</div>${opts}</div>
- <div class="ra"><button class="btn sm" data-a="qedit" data-id="${x.id}">რედაქტირება</button>${child?'':`<button class="btn sm" data-a="qchild" data-id="${x.id}" title="ამ კითხვას მიბმული კითხვის დამატება">+ მიბმული</button>`}<button class="btn sm ghost" data-a="qhist" data-id="${x.id}">ისტორია</button><button class="btn sm ghost bad" data-a="qdel" data-id="${x.id}">არქივში</button></div></article>
+ <div class="ra"><button class="btn sm" data-a="qedit" data-id="${x.id}">რედაქტირება</button><button class="btn sm ghost" data-a="qhist" data-id="${x.id}">ისტორია</button><button class="btn sm ghost bad" data-a="qdel" data-id="${x.id}">არქივში</button></div></article>
  ${kids.map((k,i)=>qCard(k,num+'.'+(i+1),true)).join('')}`;
 }
 function bankList(){
@@ -647,7 +647,7 @@ async function vBank(){
   <div id="flist">${folderList()}</div>`;
  }
  const isN=cur.id==='none',n=QS.filter(x=>!x.parent&&inFolder(x)).length;
- const typeOpts={closed:'დახურული',open:'ღია',file:'ფაილის ატვირთვა',info:'საერთო ტექსტი'};
+ const typeOpts={closed:'დახურული',open:'ღია',file:'ფაილის ატვირთვა'};
  const sel=(id,label,obj,val)=>`<select id="${id}" data-c="bf" aria-label="${label}"><option value="">${label}: ყველა</option>${Object.entries(obj).map(([k,v])=>`<option value="${esc(k)}"${String(val)===String(k)?' selected':''}>${esc(v)}</option>`).join('')}</select>`;
  return `<div class="bank-top"><div class="bt-row"><button class="btn sm ghost" data-a="fsel" data-id="">← ფოლდერები</button><div class="bt-name"><h1 class="nc">${esc(cur.name)}</h1><span class="sub">${n} კითხვა</span></div>
  <div class="acts">${isN?'':`<button class="btn" data-a="tpl">Excel შაბლონი</button><button class="btn" data-a="import">იმპორტი: Word, PDF, Excel</button><button class="btn pri" data-a="qedit">+ ახალი კითხვა</button>`}</div></div>
@@ -771,8 +771,8 @@ const SPEC={
 };
 let QE=null;
 const QKIND=x=>x.type==='single'||x.type==='multi'?'closed':x.type;
-const KINDS={closed:'დახურული (ერთი ან რამდენიმე სწორი)',essay:'ღია: ვრცელი პასუხი',file:'ფაილის ატვირთვა',info:'საერთო ტექსტი ჯგუფისთვის (პასუხის გარეშე)'};
-const KINDS_OLD={short:'ღია: მოკლე პასუხი',tf:TYPES.tf,match:TYPES.match,order:TYPES.order,cloze:TYPES.cloze,numeric:TYPES.numeric,hotspot:TYPES.hotspot,code:TYPES.code};
+const KINDS={closed:'დახურული (ერთი ან რამდენიმე სწორი)',essay:'ღია: ვრცელი პასუხი',file:'ფაილის ატვირთვა'};
+const KINDS_OLD={info:'საერთო ტექსტი (პასუხის გარეშე)',short:'ღია: მოკლე პასუხი',tf:TYPES.tf,match:TYPES.match,order:TYPES.order,cloze:TYPES.cloze,numeric:TYPES.numeric,hotspot:TYPES.hotspot,code:TYPES.code};
 function qEdit(id,parent){
  const pq=parent&&QS.find(y=>y.id===parent);
  const fid=id?QS.find(y=>y.id===id)?.folder:pq?pq.folder:(F.folder&&F.folder!=='none'&&F.folder!=='archive'?F.folder:null);
@@ -788,7 +788,7 @@ function qEdit(id,parent){
  <div class="f"><span>კითხვის ტექსტი</span>${rte('qe-text',x.text)}</div>
  <div id="qe-body"></div>
  <label class="f" id="qe-expl-w">ახსნა მონაწილისთვის <span class="hint" style="font-weight:400">(არასავალდებულო; ჩანს პასუხის შემდეგ სავარჯიშო რეჟიმში და შედეგის განხილვისას)</span><input id="qe-expl" value="${esc(x.expl||'')}"></label>
- <details id="qe-grp" style="margin-top:8px"${x.parent?' open':''}><summary>ჯგუფი: მიბმა ძირითად კითხვაზე</summary>
+ <details id="qe-grp" style="margin-top:8px"${x.parent?' open':''}${x.parent||QE.hasKids?'':' hidden'}><summary>ჯგუფი: მიბმა ძირითად კითხვაზე</summary>
  <div class="row" style="margin-top:8px"><label class="f">მიბმულია ძირითად კითხვაზე<select id="qe-parent"${QE.hasKids?' disabled':''}>${qeParents(x.folder,x.parent)}</select></label><label class="f" style="max-width:9em">რიგი ჯგუფში<input id="qe-gpos" type="number" min="0" value="${x.gpos||0}"></label></div>
  <p class="hint" style="margin-top:-6px">${QE.hasKids?'ამ კითხვას აქვს მიბმული კითხვები, ამიტომ თავად დამოუკიდებელია.':'მიბმული კითხვები ტესტში ყოველთვის ძირითადი კითხვის შემდეგ, მასთან ერთად ჩნდება, არევის დროსაც.'}</p></details>
  <div class="qe-pv" id="qe-pv" hidden><p class="sub" style="margin:0 0 6px">წინასწარი ნახვა: ასე დაინახავს მონაწილე</p><div class="prev" id="qe-prev"></div></div><p class="err" id="qe-err"></p>
@@ -1015,7 +1015,7 @@ function ruleRow(r){
  return `<div class="row rule" data-rule${r.folder?'':` data-topic="${esc(r.topic||'')}"`}><label class="f">ფოლდერი<select class="ru-f">${r.folder?'':`<option value="" selected>ძველი წესი: თემა „${esc(r.topic||'')}“</option>`}${FD.map(f=>`<option value="${f.id}"${f.id===r.folder?' selected':''}>${esc(f.name)} (${ruleUnits({folder:f.id,diff:0}).length})</option>`).join('')}</select></label>
  <label class="f">სირთულე<select class="ru-d"><option value="0">ყველა</option>${[1,2,3].map(d=>`<option value="${d}"${+r.diff===d||(!r.folder&&r.hardPct===100&&d===3)?' selected':''}>მხოლოდ ${DIFF[d].toLowerCase()}</option>`).join('')}</select></label>
  <label class="f" style="max-width:9em">რაოდენობა<input class="ru-c" type="number" min="0" value="${r.count??0}" title="0 = ყველა"></label>
- <label class="chk" style="align-self:end;margin-bottom:12px"><input type="checkbox" class="ru-r"${r.random!==false?' checked':''}> შემთხვევით</label>
+ <label class="chk" style="align-self:end;margin-bottom:12px"><input type="checkbox" class="ru-r"${r.random!==false?' checked':''}> შემთხვევით</label>${r.folder||!r.topic?`<label class="chk" style="align-self:end;margin-bottom:12px" title="ამ ფოლდერის კითხვები ტესტში ზედიზედ, ერთ ბლოკად ჩანს და ირევა მხოლოდ ერთმანეთში"><input type="checkbox" class="ru-t"${r.together?' checked':''}> ერთად (ირევა მხოლოდ ერთმანეთში)</label>`:''}
  <button class="btn sm bad" data-a="rdel" aria-label="წესის წაშლა" style="align-self:end;margin-bottom:10px">✕</button></div>`;
 }
 function tEdit(id){
@@ -1041,7 +1041,7 @@ function tEdit(id){
 async function tSave(){
  const id=$('#te-id').value,name=$('#te-name').value.trim();if(!name){$('#te-err').textContent='შეიყვანეთ სახელი';return}
  const rules=[...document.querySelectorAll('#te-rules [data-rule]')].map(r=>{const f=r.querySelector('.ru-f').value,c=Math.max(0,+r.querySelector('.ru-c').value||0),d=+r.querySelector('.ru-d').value||0;
-  return f?{folder:f,count:c,diff:d,random:r.querySelector('.ru-r').checked}:{topic:r.dataset.topic,count:Math.max(1,c),hardPct:d===3?100:0}});
+  return f?{folder:f,count:c,diff:d,random:r.querySelector('.ru-r').checked,together:!!r.querySelector('.ru-t')?.checked}:{topic:r.dataset.topic,count:Math.max(1,c),hardPct:d===3?100:0}});
  if(!rules.length){$('#te-err').textContent='დაამატეთ მინიმუმ ერთი ფოლდერი';return}
  const t={name,mode:$('#te-mode').value,time_limit_min:+$('#te-time').value||0,section_min:+$('#te-sec').value||5,rules,instruction:rteVal('te-instr'),exit_code:$('#te-exit').value.trim()||null,shuffle_questions:$('#te-sq').checked,shuffle_options:$('#te-so').checked,negative_ratio:$('#te-neg').checked?0.25:0,pass_pct:+$('#te-pass').value||0,max_attempts:+$('#te-att').value||0,allow_review:$('#te-rv').checked,allow_appeal:$('#te-ap').checked,weights:Object.fromEntries(Object.keys(W0).map(k=>[k,+$('#te-w-'+k).value||0])),threshold_yellow:+$('#te-ty').value||30,threshold_red:+$('#te-tr').value||70,updated_at:new Date().toISOString()};
  try{if(id)await q(sb.from('tests').update(t).eq('id',id));else await q(sb.from('tests').insert({...t,created_by:ME.user.id}));await audit(`ტესტი „${name}“ ${id?'განახლდა':'შეიქმნა'}`);close();render()}catch(e){$('#te-err').textContent=errText(e)}
