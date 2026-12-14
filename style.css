@@ -173,8 +173,8 @@ body.kiosk .nav{display:none}
 .codes button{text-align:left}
 @media(max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}.xwrap{grid-template-columns:minmax(0,1fr)}.xnav{grid-template-columns:repeat(auto-fill,minmax(40px,1fr))}}
 @media(max-width:600px){.qrow{grid-template-columns:minmax(0,1fr)}.ra{grid-column:1;grid-row:auto;flex-direction:row;flex-wrap:wrap}.mrow{grid-template-columns:minmax(0,1fr)}
-table.t{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--mute);text-align:left}.stack td.n{white-space:normal}
-.role span{display:none}.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.kpi{padding:8px 10px}.xq{padding:16px}.timer{font-size:22px}}
+table.t{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;text-align:right;overflow-wrap:anywhere}.stack td::before{content:attr(data-l);float:left;max-width:55%;margin-right:12px;color:var(--mute);text-align:left}.stack td:empty{display:none}.stack td .acts{justify-content:flex-end}.stack td .pbar{width:45%;min-width:80px;margin:9px 0 2px auto}.stack td.n{white-space:normal}
+.role .btn,.role .who-l{flex:none}.role span{display:none}.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.kpi{padding:8px 10px}.xq{padding:16px}.timer{font-size:22px}}
 @media(prefers-reduced-motion:reduce){.cell.r{animation:none}}
 
 /* pilot additions */
@@ -584,3 +584,6 @@ a.who-l:hover{background:rgba(47,128,237,.08)}
 .btn.flagon{border-color:#f2994a;color:#b35c00}
 .chip.pf{font-size:16px;padding:6px 14px}
 .today{margin-bottom:18px}.today .kpi{text-decoration:none;color:inherit}
+
+/* phones: the top bar and the tiles keep inside the screen */
+@media(max-width:600px){.brand{min-width:0;font-size:15px;gap:8px}.brand img{flex:none;width:32px;height:32px}.role{flex:none;gap:6px}.kpi{padding:12px 10px}.kpi span{font-size:11px;letter-spacing:0;line-height:1.35;overflow-wrap:anywhere}}
