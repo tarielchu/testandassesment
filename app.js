@@ -547,6 +547,18 @@ function vVerify(){return `<section class="panel login"><h1>სერტიფ�
 
 /* ================= STAFF: auth ================= */
 let AUTHMODE='in',RECOVER=/type=recovery/.test(location.hash),PWSHOW=false;
+/* back from the ERP sign-in, through the LMS: #erp=<one-time sign-in token>&state=<the secret this tab sent>. A token in a link
+   from elsewhere (another tab, another person) is not used. Who comes for the first time gets an account without a role. */
+const ERPERR={expired:'კოდს ვადა გაუვიდა. სცადეთ თავიდან.',busy:'ERP-ით შესვლა ახლა ვერ ხერხდება. სცადეთ ცოტა ხანში.',off:'ERP-ით შესვლა ჯერ არ არის ჩართული.'};
+async function erpBack(){
+ const h=new URLSearchParams(location.hash.slice(1));if(!h.has('erp')&&!h.has('erp_error'))return;
+ history.replaceState(null,'',location.pathname+'#staff');
+ let st='';try{st=sessionStorage.getItem('erp-state')||'';sessionStorage.removeItem('erp-state')}catch(_){}
+ if(!st||h.get('state')!==st){toast('ERP-ით შესვლა შეწყდა. სცადეთ თავიდან.');return}
+ if(h.has('erp_error')){toast(ERPERR[h.get('erp_error')]||'ERP-ით შესვლა შეწყდა. სცადეთ თავიდან.');return}
+ const {error}=await sb.auth.verifyOtp({token_hash:h.get('erp'),type:'magiclink'});
+ if(error){console.error(error);toast('შესვლა ვერ მოხერხდა. სცადეთ თავიდან.')}
+}
 async function loadMe(){
  const {data:{session}}=await sb.auth.getSession();
  if(!session){ME=null;return}
@@ -560,17 +572,18 @@ function vStaffLogin(){
  const pw=(id,ac,lbl)=>`<label class="f">${lbl}<span class="pw"><input id="${id}" type="${PWSHOW?'text':'password'}" autocomplete="${ac}" minlength="8" required><button type="button" class="pw-eye" data-a="peye" aria-label="${PWSHOW?'პაროლის დამალვა':'პაროლის ჩვენება'}" aria-pressed="${PWSHOW}">${icon('eye',18)}</button></span></label>`;
  if(RECOVER)return `<section class="panel login glass-card">${logo}<h1>ახალი პაროლი</h1><p class="sub">შეიყვანეთ ახალი პაროლი. შემდეგ ჯერზე შეხვალთ ელფოსტით და ამ პაროლით.</p>
  <form data-f="newpw" style="margin-top:14px">${pw('np1','new-password','ახალი პაროლი')}${pw('np2','new-password','გაიმეორეთ პაროლი')}<button class="btn pri" type="submit" style="width:100%">პაროლის შენახვა</button></form></section>`;
- if(ME&&!ME.role)return `<section class="panel login glass-card">${logo}<h1>როლი არ გაქვთ მინიჭებული</h1><p>შესული ხართ როგორც <b>${esc(ME.user.email)}</b>. სთხოვეთ ადმინისტრატორს, მოგანიჭოთ როლი ამ ელფოსტაზე.</p>
+ if(ME&&!ME.role)return `<section class="panel login glass-card">${logo}<h1>როლი ჯერ არ გაქვთ</h1><p>შესული ხართ როგორც <b>${esc(ME.user.email)}</b>, ჩვეულებრივი მომხმარებლის ანგარიშით. მართვის გვერდები (ტესტები, სესიები, შეფასება) გაიხსნება, როცა ადმინისტრატორი ამ ელფოსტას როლს მიანიჭებს.</p><p class="hint" style="margin-top:10px">ტესტის ჩასაბარებლად ანგარიში არ არის საჭირო: <a href="#">შედით ტესტის კოდით</a>.</p>
  <details style="margin-top:14px"><summary class="hint">პირველი გაშვება (დაყენების კოდით)</summary><p class="hint" style="margin-top:8px">თუ სისტემის დამყარებელი ხართ, შეიყვანეთ ერთჯერადი დაყენების კოდი. გახდებით ადმინისტრატორი.</p>
  <form data-f="boot"><label class="f">სახელი და გვარი<input id="bn" required></label><label class="f">დაყენების კოდი<input id="bc" class="mono" required></label><button class="btn pri" type="submit">დადასტურება</button></form></details><p class="hint" style="margin-top:12px"><a href="#" data-a="logout">გასვლა</a></p></section>`;
  if(AUTHMODE==='reset')return `<section class="panel login glass-card">${logo}<h1>პაროლის აღდგენა</h1><p class="sub">მიუთითეთ ელფოსტა. გამოგიგზავნით ბმულს, რომლითაც ახალ პაროლს დააყენებთ.</p>
  <form data-f="reset" style="margin-top:14px"><label class="f">ელფოსტა<input id="ae" type="email" autocomplete="username" required></label><button class="btn pri" type="submit" style="width:100%">ბმულის გაგზავნა</button></form>
  <p class="hint" style="margin-top:12px"><a href="#" data-a="authmode" data-m="in">← შესვლაზე დაბრუნება</a></p></section>`;
- const inM=AUTHMODE==='in';
- return `<section class="panel login glass-card">${logo}<h1>${inM?'ადმინისტრატორი - შესვლა':'რეგისტრაცია'}</h1><p class="sub">${inM?'შედით ელფოსტით და პაროლით':'შექმენით ანგარიში. როლს ადმინისტრატორი მოგანიჭებთ'}</p>
+ const inM=AUTHMODE==='in',erp=inM&&!!CFG.lmsUrl;
+ return `<section class="panel login glass-card">${logo}<h1>${inM?'ადმინისტრატორი - შესვლა':'რეგისტრაცია'}</h1><p class="sub">${erp?'აკადემიის თანამშრომელი ხართ? შედით იმავე ანგარიშით, რომლითაც ERP-ში შედიხართ.':inM?'შედით ელფოსტით და პაროლით':'შექმენით ანგარიში. როლს ადმინისტრატორი მოგანიჭებთ'}</p>
+ ${erp?`<button type="button" class="btn pri" data-a="erpin" style="width:100%;margin-top:14px">${icon('users',18)} ERP ანგარიშით შესვლა</button><p id="erphint" class="alert" role="alert" hidden style="margin:12px 0 0"></p><p class="hint" style="text-align:center;margin:14px 0 0">ან ელფოსტით და პაროლით</p>`:''}
  <form data-f="auth" style="margin-top:14px"><label class="f">ელფოსტა<input id="ae" type="email" autocomplete="username" required placeholder="name@example.com"></label>${pw('ap',inM?'current-password':'new-password','პაროლი')}
  ${inM?'<p class="hint" style="margin:-4px 0 12px;text-align:right"><a href="#" data-a="authmode" data-m="reset">დაგავიწყდათ პაროლი?</a></p>':''}
- <button class="btn pri" type="submit" style="width:100%">${icon('lock',18)} ${inM?'შესვლა':'ანგარიშის შექმნა'}</button></form>
+ <button class="btn${erp?'':' pri'}" type="submit" style="width:100%">${icon('lock',18)} ${inM?'შესვლა':'ანგარიშის შექმნა'}</button></form>
  <p class="hint" style="margin-top:14px;text-align:center">${inM?'<a href="#" data-a="authmode" data-m="up">ანგარიში არ გაქვთ? რეგისტრაცია</a>':'<a href="#" data-a="authmode" data-m="in">უკვე გაქვთ ანგარიში? შესვლა</a>'}<br><a href="#">ტესტის მონაწილე ხართ? შესვლა კოდით</a></p></section>`;
 }
 
@@ -1596,6 +1609,7 @@ const ACT={
  askyes:()=>{const cb=askCb;close();cb&&cb()},
  logout:async()=>{await sb.auth.signOut();ME=null;location.hash='staff';route()},
  authmode:d=>{AUTHMODE=d.m||(AUTHMODE==='in'?'up':'in');PWSHOW=false;render()},
+ erpin:()=>{const s=[...crypto.getRandomValues(new Uint8Array(18))].map(b=>b.toString(16).padStart(2,'0')).join('');try{sessionStorage.setItem('erp-state',s)}catch(_){}location.href=`${CFG.lmsUrl}/auth/erp/start?site=testing&state=${s}`},
  peye:()=>{PWSHOW=!PWSHOW;document.querySelectorAll('.pw input').forEach(i=>i.type=PWSHOW?'text':'password');document.querySelectorAll('.pw-eye').forEach(b=>b.setAttribute('aria-pressed',PWSHOW))},
  rsel:d=>{RT=d.id;render().then(()=>$('#rdet')?.scrollIntoView({behavior:'smooth',block:'start'}))},
  gfilt:d=>{G.t=d.t||'';G.i=0;render()},
@@ -1730,7 +1744,8 @@ document.addEventListener('click',e=>{const ml=$('#mbulkl');if(ml&&!ml.hidden&&!
 document.addEventListener('submit',async e=>{e.preventDefault();const f=e.target.dataset.f;
  if(f==='code')codeLogin($('#lc').value);
  if(f==='verify'){const c=$('#vc').value.trim();try{VR={code:c,r:await rpc('verify_certificate',{p_code:c})}}catch(_){VR={code:c,r:null}}render()}
- if(f==='auth'){const email=$('#ae').value.trim(),password=$('#ap').value;try{if(AUTHMODE==='in'){const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw error}else{const {data,error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname+'#staff'}});if(error)throw error;if(!data.session){modal('<h2>შეამოწმეთ ელფოსტა</h2><p>გამოგიგზავნეთ დადასტურების ბმული. დაადასტურეთ და შემდეგ შედით.</p><div class="foot"><button class="btn" data-a="close">კარგი</button></div>');AUTHMODE='in';render();return}}await loadMe();route()}catch(err){toast(/Invalid login/i.test(err.message)?'ელფოსტა ან პაროლი არასწორია':/confirm/i.test(err.message)?'ჯერ დაადასტურეთ ელფოსტა':errText(err))}}
+ if(f==='auth'){const email=$('#ae').value.trim(),password=$('#ap').value;try{if(AUTHMODE==='in'){const {error}=await sb.auth.signInWithPassword({email,password});if(error)throw error}else{const {data,error}=await sb.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname+'#staff'}});if(error)throw error;if(!data.session){modal('<h2>შეამოწმეთ ელფოსტა</h2><p>გამოგიგზავნეთ დადასტურების ბმული. დაადასტურეთ და შემდეგ შედით.</p><div class="foot"><button class="btn" data-a="close">კარგი</button></div>');AUTHMODE='in';render();return}}await loadMe();route()}catch(err){const eh=$('#erphint');if(eh&&/Invalid login/i.test(err.message)&&/@mofacademy\.ge$/i.test(email)){eh.textContent='პაროლი არასწორია. ERP-ის პაროლი აქ არ მუშაობს: დააჭირეთ ღილაკს „ERP ანგარიშით შესვლა“.';eh.hidden=false}
+  toast(/Invalid login/i.test(err.message)?'ელფოსტა ან პაროლი არასწორია':/confirm/i.test(err.message)?'ჯერ დაადასტურეთ ელფოსტა':errText(err))}}
  if(f==='announce'){const txt=$('#an-t').value.trim();if(!txt)return;const L=MON.atts.filter(a=>['run','paused'].includes(a.status));close();let ok=0;for(const a of L){try{await rpc('proctor_action',{p_attempt:a.id,p_action:'warn',p_text:'📢 '+txt});ok++}catch(_){}}toast(`განცხადება გაეგზავნა ${ok} მონაწილეს`);monPoll()}
  if(f==='mtime'){const m=Math.max(1,Math.min(240,+$('#mt-m').value||0));try{await rpc('proctor_action',{p_attempt:e.target.dataset.id,p_action:'add_time',p_text:String(m)});close();toast(`დაემატა ${m} წუთი`);monPoll()}catch(err){fail(err)}}
  if(f==='appeal'){try{await rpc('participant_appeal',{p_token:P.token,p_question:e.target.dataset.q,p_body:$('#ap-t').value});close();P.rv=await rpc('participant_review',{p_token:P.token});render();toast('აპელაცია გაიგზავნა')}catch(err){toast(errText(err))}}
@@ -1801,6 +1816,7 @@ window.addEventListener('offline',()=>{if(P.stage==='run'){P.off=true;const s=$(
 window.addEventListener('beforeunload',e=>{if(P.stage==='run'&&P.queue.length){e.preventDefault();e.returnValue=''}});
 window.addEventListener('hashchange',route);
 sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT'){ME=null}if(ev==='PASSWORD_RECOVERY'){RECOVER=true;location.hash='staff';setTimeout(route)}});
-(async()=>{const qc=new URLSearchParams(location.search).get('code');if(qc){history.replaceState(null,'',location.pathname+location.hash);if(!location.hash.slice(1)){for(const it of P.queue)it.t=it.t||P.token;P.stage='code';P.token=null;P.resumed=false}}
+(async()=>{const qc=/(^|&)erp(_error)?=/.test(location.hash.slice(1))?null:new URLSearchParams(location.search).get('code');if(qc){history.replaceState(null,'',location.pathname+location.hash);if(!location.hash.slice(1)){for(const it of P.queue)it.t=it.t||P.token;P.stage='code';P.token=null;P.resumed=false}}
+ try{await erpBack()}catch(e){console.error(e)}
  try{await loadMe()}catch(_){}route();if(qc&&VIEW==='exam')codeLogin(qc)})();
 }
