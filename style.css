@@ -180,7 +180,7 @@ table.t{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-
 /* pilot additions */
 .login{max-width:440px;margin:6vh auto}
 .video{width:100%;aspect-ratio:4/3;background:#0b1d25;border-radius:6px;object-fit:cover;display:block}
-.selfcam{position:fixed;right:14px;bottom:14px;width:150px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:15;background:#0b1d25}
+.selfcam{position:fixed;left:14px;bottom:14px;width:150px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:15;background:#0b1d25}
 .selfcam video{width:100%;display:block;border-radius:6px}
 .selfcam span{position:absolute;left:6px;top:4px;font-size:11px;color:#fff;background:rgba(0,0,0,.45);padding:1px 6px;border-radius:3px}
 .thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:6px}
@@ -522,12 +522,17 @@ a.who-l:hover{background:rgba(47,128,237,.08)}
 .bp .bp-c.over{border-color:var(--bad);background:var(--badb)}
 .bp tfoot th{background:none;font-size:14px;color:var(--ink)}
 .inc-p{border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-top:12px;break-inside:avoid}
-.inc .thumbs,.thumbs{display:flex;flex-wrap:wrap;gap:6px}
+/* the camera box stands under the question numbers, so the buttons stay free; room is left to scroll past it */
+@media(min-width:901px){body:has(.selfcam) .xnav{padding-bottom:130px}}
+@media(max-width:900px){.selfcam{width:104px}body:has(.selfcam) .wrap{padding-bottom:110px}}
+/* "noticed" message: over the header, never moves the question and lets clicks through */
+#xflash{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:55;margin:0;width:max-content;max-width:min(720px,calc(100% - 24px));pointer-events:none;box-shadow:0 8px 24px rgba(20,32,52,.22);border:1px solid var(--bad)}
+.inc .thumbs,.thumbs{display:flex;flex-wrap:wrap;gap:6px}.thumbs>a{width:120px}.thumbs>a img{width:120px;height:90px;object-fit:cover}
 .thumbs figure{margin:0;width:120px}.thumbs figure img{width:120px;height:90px;object-fit:cover;border-radius:6px;display:block}
 .thumbs figcaption{font-size:11px;color:var(--mute);text-align:center}
 .ia td{vertical-align:top}.ia .pbar{min-width:80px}
 .rmx td,.rmx th{text-align:center}.rmx td:first-child{text-align:left;white-space:nowrap}
-@media print{body.print-modal>*:not(#modal){display:none!important}body.print-modal #modal .mb{position:static;background:none;padding:0;display:block}body.print-modal #modal .box{max-width:none;width:auto;max-height:none;overflow:visible;box-shadow:none;border:0}body.print-modal .no-print{display:none!important}body.print-modal #glbg{display:none}}
+@media print{body.print-modal>*:not(#modal){display:none!important}body.print-modal #modal .mb{position:static;background:none;padding:0;display:block}body.print-modal{background:#fff!important}body.print-modal #modal .box{max-width:none;width:100%;max-height:none;overflow:visible;box-shadow:none;border:0}body.print-modal .no-print{display:none!important}body.print-modal #glbg{display:none}body.print-modal .codes{grid-template-columns:repeat(3,minmax(0,1fr))!important}body.print-modal .codes .panel{border:1px dashed #9aa7bd;box-shadow:none;padding:12px}}
 /* v14: question bank by folders */
 .bank-top{position:sticky;top:var(--toph);z-index:8;background:var(--bg);margin:-6px -4px 12px;padding:10px 4px 10px;border-bottom:1px solid var(--line)}
 .bt-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
